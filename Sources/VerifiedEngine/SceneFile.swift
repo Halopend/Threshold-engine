@@ -77,6 +77,8 @@ public struct SceneFile: Sendable {
         var far = min(isEndless ? 420 : 80, near / max(min(size, body.scale), floor))
         if size < floor { far = max(far, min(880, (simd_length(eye - position) + near) / max(size, 1e-4))) }
         far = max(far, 4)
+        // The app stops at that distance even inside a shape that ends, and leaves a hole where its middle should be. Look past it.
+        if !isEndless { far = max(far, (simd_length(eye - position) + near) / size) }
         let around = simd_length(eye - position) / size + far; var given = body.formulaParamValues ?? []
         // The app keeps a Mandelbox's scale beside its other numbers.
         if kind == "mandelbox" { given = given.prefix(3) + [body.fractalScale ?? 2.8] }

@@ -928,6 +928,7 @@ enum ShaderLibrary {
         }
         out[id.y * f.size.x + id.x] = uchar4(uchar3(encoded(saturate(c)) * 255.0f + 0.5f), 255);
     }
+    // Where a ray found nothing the depth is as far as can be but not 0: a headset takes 0 for a pixel nobody drew.
     // Puts the finished picture on a display that wants colour and depth, pixel for pixel. `depths` turns a distance straight
     // ahead into the display's depth.
     struct Corner { float4 at [[position]]; uint layer [[render_target_array_index]]; };
@@ -946,7 +947,7 @@ enum ShaderLibrary {
             #define AT(X, Y) float3(picture[(Y) * f.size.x + (X)].rgb)
             stored = mix(mix(AT(a.x, a.y), AT(b.x, a.y), w.x), mix(AT(a.x, b.y), AT(b.x, b.y), w.x), w.y) / 255.0f;
         }
-        return { float4(decodes ? decoded(stored) : stored, 1), r.owner == kNothing ? 0.0f : saturate((depths.y - depths.x * ahead) / ahead) };
+        return { float4(decodes ? decoded(stored) : stored, 1), r.owner == kNothing ? 1e-7f : clamp((depths.y - depths.x * ahead) / ahead, 1e-7f, 1.0f) };
     }
     // Puts the finished picture on screen.
     kernel void show(device const uchar4* picture [[buffer(0)]], texture2d<float, access::write> screen [[texture(0)]], uint2 id [[thread_position_in_grid]]) {

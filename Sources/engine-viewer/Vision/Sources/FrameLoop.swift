@@ -59,7 +59,7 @@ final class FrameLoop {
             let view = drawable.views[k], map = map(drawable, view)
             let size = map.map { $0.0.physicalSize(layer: $0.1) } ?? MTLSize(width: Int(view.textureMap.viewport.width), height: Int(view.textureMap.viewport.height), depth: 1)
             return EyeView(sceneFromEye: sceneFromHead * view.transform, projection: drawable.computeProjection(viewIndex: k), width: size.width, height: size.height,
-                           viewer: viewer, rates: map?.0, layer: map?.1 ?? 0, far: wanted.far * max(standing.scale, 1)).foveated(growth: wanted.foveation)
+                           viewer: viewer, rates: map?.0, layer: map?.1 ?? 0, far: wanted.far * max(standing.scale, 1) + simd_distance(viewer, wanted.eye)).foveated(growth: wanted.foveation)   // and moving away does not cut the scene
         }
         // The room kept clear is as large in the room whatever the scene's size.
         // Changed values glide, as in the Mac window. Locked ones are compiled in, so they cannot.
