@@ -201,6 +201,7 @@ private extension SpaceMap {
         switch self {
         case .inversion: "Sphere Inversion"
         case .sphereFold: "Sphere Fold"
+        case .projection: "Sphere Projection"
         case .boxFold(_, let repeats): repeats ? "Hall of Mirrors" : "Box Fold"
         case .mengerFold: "Menger Fold"
         case .offsetFold: "Offset Fold"

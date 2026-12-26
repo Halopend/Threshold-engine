@@ -620,6 +620,7 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
                     // Square to the ball of this size, and at the angle of `c` to the third wall.
                     let h: Double = cos(.pi / Double(c)) / n2.z; let r: Double = Double(size) / (h * h - 1).squareRoot(); ball = (SIMD3(0, 0, r * h), r)
                 }
+            case .projection(let r): q = p * (Double(r) / simd_length(p))
                 for _ in 0..<2000 {
                     let before = q
                     for n in walls { let d = simd_dot(q, n); if d < 0 { q -= 2 * d * n } }
@@ -641,7 +642,7 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
 
     static let maps: [(String, [Transform])] = [
         ("inversion", [.init(.inversion(centre: SIMD3(0.4, 0.2, -0.1), radius: 1.3), amount: 0.7)]),
-        ("sphere fold", [.init(.sphereFold(inner: 0.5, outer: 1.4))]), ("box fold", [.init(.boxFold(limit: SIMD3(0.7, 0.5, 0.9), repeats: false), amount: 0.8)]),
+        ("projection", [.init(.projection(radius: 0.4), amount: 0.4)]), ("sphere fold", [.init(.sphereFold(inner: 0.5, outer: 1.4))]), ("box fold", [.init(.boxFold(limit: SIMD3(0.7, 0.5, 0.9), repeats: false), amount: 0.8)]),
         ("mirror hall", [.init(.boxFold(limit: SIMD3(0.7, 0.5, 0.9), repeats: true))]), ("menger", [.init(.mengerFold)]), ("offset", [.init(.offsetFold(SIMD3(-0.4, 0.3, -0.2)), amount: 0.9)]),
         ("kaleidoscope", [.init(.kaleidoscope(segments: 5, rotation: 0.3, axis: SIMD3(0.3, 1, 0.2)))]), ("shells", [.init(.shells(spacing: 0.9), amount: 0.8)]),
         ("scale repeat", [.init(.scaleRepeat(ratio: 1.8, phase: 0.3), amount: 0.6)]),

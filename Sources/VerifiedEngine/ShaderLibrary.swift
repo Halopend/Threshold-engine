@@ -514,6 +514,10 @@ enum ShaderLibrary {
     }
     static Warp mapOffset(Warp m, constant float* v) { m.p = mix(m.p, abs(m.p + float3(v[0], v[1], v[2])), v[3]); return m; }
     static float3 toUpright(float3 p, float3 n, bool back) { float3 v = float3(-n.z, 0, n.x); if (back) v = -v; const float3 w = cross(v, p); return p + w + cross(v, w) / (1.0f + n.y); }
+    // Words: the ball's radius, amount. (projection_isRadial)
+    static Warp mapProjection(Warp m, constant float* v) {
+        const float r = length(m.p); radial(m, float3(0), m.p, r, mix(1.0f, v[0] / max(r, 1e-5f), v[1]), v[1] > 0, 0.0f); return m;
+    }
     // Words: half a wedge, turn, axis, amount.
     static Warp mapKaleido(Warp m, constant float* v) {
         const float wedge = v[0]; const float3 n = float3(v[2], v[3], v[4]); const bool tilted = n.y < 0.999999f;

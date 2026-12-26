@@ -263,6 +263,7 @@ A tear is where a repeat jumps to its next copy, or an iteration stops.
 | Bend of a radial fold | `S' = S·factor`, `C' = C + S / r` | `radial_growth_le`, `carried_radial` |
 | Partial strength | A radial fold mixed with leaving space alone is a radial fold, so it needs no rule of its own | `IsRadialFold.partial` |
 | The shader's inversion | With its factor held between two limits, at any strength, is a radial fold. It is defined at the centre too | `limitedInversion_isRadial` |
+| Sphere Projection | Drawing points part of the way towards a ball is a radial fold | `projection_isRadial` |
 | Tear after a chain | A step of `g / (S + C·g)` does not reach a tear at distance `g` | `carried_to_cut` |
 | Bend and feedback | Adding the starting point adds the starting `S` and keeps `C` | `carried_feedback` |
 | Free reach | Outside a fold, a step that does not reach it needs no bend | `radial_free` |

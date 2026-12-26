@@ -12,6 +12,8 @@ public enum SpaceMap: Sendable {
     case inversion(centre: SIMD3<Float>, radius: Float)
     /// Leaves the outside alone, turns the shell inside out, magnifies the core. (sphereFold_isRadial)
     case sphereFold(inner: Float, outer: Float)
+    /// Draws every point towards a ball of this radius around the middle. (projection_isRadial)
+    case projection(radius: Float)
     /// Folds each axis back past its limit, once, or for ever. (per_axis, mirror_wave)
     case boxFold(limit: SIMD3<Float>, repeats: Bool)
     /// To the positive side of every axis, then largest coordinate first: nine mirrors. (foldAll_dist_le)
@@ -104,6 +106,7 @@ public enum SpaceMap: Sendable {
         switch self {
         case .inversion(let c, let r): return ("mapInversion", list(c) + [r * r, t])
         case .sphereFold(let a, let b): return ("mapSphereFold", [a * a, b * b, t])
+        case .projection(let r): return ("mapProjection", [max(r, 0), min(t, 0.98)])
         case .boxFold(let l, let repeats): return ("mapBox<\(repeats)>", list(simd_max(l, SIMD3(repeating: 0.01))) + [t])
         case .mengerFold: return ("mapMenger", [t])
         case .offsetFold(let c): return ("mapOffset", list(c) + [t])

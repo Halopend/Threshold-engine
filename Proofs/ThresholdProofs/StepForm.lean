@@ -104,6 +104,26 @@ theorem limitedInversion_isRadial {R m lo hi t : ℝ} (hm : 0 < m) (hlo : 0 ≤ 
     IsRadialFold fun r => (1 - t) + t * min (max (R ^ 2 / max (r ^ 2) m) lo) hi :=
   (((IsRadialFold.inversion hm).sup (.const hlo)).inf (.const hhi)).partial h₀ h₁
 
+/-- LAW `projection_isRadial`. Drawing every point part of the way towards a ball of radius `R` is a
+radial fold: its factor `R / r`, held from growing nearer the middle than `m`, at any strength. -/
+theorem projection_isRadial {R m t : ℝ} (hR : 0 ≤ R) (hm : 0 < m) (h₀ : 0 ≤ t) (h₁ : t ≤ 1) :
+    IsRadialFold fun r => (1 - t) + t * (R / max r m) := by
+  refine IsRadialFold.partial ⟨fun r => ?_, ?_, ?_⟩ h₀ h₁
+  · exact div_nonneg hR (hm.le.trans (le_max_right _ _))
+  · intro r s _ hrs
+    exact div_le_div_of_nonneg_left hR (lt_max_of_lt_right hm) (max_le_max hrs le_rfl)
+  · intro r s hr hrs
+    have hs := hr.trans hrs
+    have hr' : 0 < max r m := lt_max_of_lt_right hm
+    have hs' : 0 < max s m := lt_max_of_lt_right hm
+    rw [← mul_div_assoc, ← mul_div_assoc, div_le_div_iff₀ hr' hs']
+    have key : r ^ 2 * max s m ≤ s ^ 2 * max r m := by
+      rw [mul_max_of_nonneg _ _ (sq_nonneg r), mul_max_of_nonneg _ _ (sq_nonneg s)]
+      refine max_le (le_max_of_le_left ?_) (le_max_of_le_right ?_)
+      · nlinarith [mul_nonneg (mul_nonneg hr hs) (sub_nonneg.2 hrs)]
+      · exact mul_le_mul_of_nonneg_right (pow_le_pow_left₀ hr hrs 2) hm.le
+    nlinarith [mul_le_mul_of_nonneg_left key hR]
+
 /-- LAW `carried_to_cut`. A tear at distance `g`, seen after a chain that carries `S` and `C`, is not
 reached by a step of `g / (S + C·g)` or less. -/
 theorem carried_to_cut {S C g δ : ℝ} (hS : 0 < S) (hC : 0 ≤ C) (hg : 0 ≤ g) (hδ : 0 ≤ δ)
