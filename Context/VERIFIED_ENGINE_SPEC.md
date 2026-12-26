@@ -568,8 +568,18 @@ While nothing that geometry depends on changes, steps 2 to 5 are skipped and the
 ### Colour and shadow
 
 - **A scene without a palette** has one colour for each node, or for each level of a repeat, which can pulse. Shadows are hard, and found by a ray to the light.
-- **A scene from the app** has a palette and is coloured the app's way: gradient, sun and spotlight, soft shadows, dark corners, fog, bloom, moving hues and grade. Settings that an older file leaves out take the app's defaults.
+- **A scene from the app** has a palette and is coloured the app's way: gradient, sun and spotlight, soft shadows, dark corners, bloom, moving hues and grade. Settings that an older file leaves out take the app's defaults.
 - **The app's soft shadow is a look, not a law:** three distances for each light.
+
+### Atmospheres
+
+What lies between the eye and a surface is an **atmosphere**: a `.threshfx` file with one function, which takes the colour so far and gives the next. A surface effect says what a surface looks like where a ray lands. An atmosphere says what happens on the way.
+
+- **Any number, in order.** `Scene.atmospheres` is a list, and the same file may be in it twice. Fog and glow are files like any other, with no setting of their own in the engine.
+- **The same contract as in the app:** `float3 Atmosphere_X(AtmosphereInput, FormulaParams)`. `fogColor` and `fogIntensity` are always 0 here, because fog is a file.
+- **They run in the look pass, before the grade.** The app puts its glow after part of the grade, so its glow is a little paler.
+- **Which files, and their order, is structure:** the look compiles again, the shape does not. Values never compile.
+- **`input.glow` and `input.steps` cost.** Only when a file reads one do rays count how close they pass, and then the shape compiles again too. Each step nearer than 0.04 of the shape's units counts, until the ray as good as touches. A solved shape is not marched, so it has no glow.
 
 ### Eyes and headsets
 
@@ -587,7 +597,7 @@ Each loop has a cap: 512 turns for a cube repeat's walk, 400 pieces through fold
 2. **Combining.** Only union. Intersect and Subtract have laws and no code, and nodes cannot be nested.
 3. **Transforms.** Twist, Bend, Ripple, Vortex, Möbius with an unlimited inversion, Shells with an offset, Ring Wrap and Helical Repeat are not there.
 4. **The app's scenes.** 43 of the 68 bundled scenes opened whole when last counted, before plain solids could be read. The largest group left out is the Mandelbox, 18 scenes.
-5. **The look.** No glow, vignette, neon schemes or surface effects, and lights do not follow music.
+5. **The look.** No vignette, neon schemes or surface effects, and lights do not follow music.
 6. **Foveation.** `EyeView.foveated` casts fewer rays away from the gaze, on top of the display's own spacing. The app's Peripheral Detail also thinned its rays there, and was removed because shapes changed at the edge of vision. Expect the same here, until it is filtered or taken out.
 7. **Viewer code in the engine.** `FrameMeter`, which counts frames a second, is only used by the viewers and belongs with them.
 

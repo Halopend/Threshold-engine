@@ -717,6 +717,15 @@ enum ShaderLibrary {
 
     static let geometryPasses = """
     struct Pass { uint block, parent; };
+    // For an atmosphere that asks how close a ray passed to surfaces: each step nearer than this, in the shape's own size,
+    // counts for as much as it is nearer. A ray stops counting where it as good as touches, so finer pixels do not glow more,
+    // and fades out towards that, or each step would leave an edge in the glow. A block of rays must then stop before any of its rays could begin to count.
+    #if PASSING
+    constant float kNear = 0.04f, kPixels = 3.0f;
+    #define NEARNESS(USUAL, GAP) max(USUAL, kNear * f.unit + (GAP))
+    #else
+    #define NEARNESS(USUAL, GAP) (USUAL)
+    #endif
     // Shared rays: how far a whole block of pixels is clear. (Clear.of_neighbour)
     kernel void blocks(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], constant Pass& pass [[buffer(2)]],
                        device const float* in [[buffer(3)]], device float* out [[buffer(4)]], constant float* edges [[buffer(6)]], uint2 id [[thread_position_in_grid]]) {
@@ -725,7 +734,7 @@ enum ShaderLibrary {
         const Aim look = aim(id, pass.block, f, edges); const float3 rd = look.rd; const float spread = look.spread;
         for (int i = 0; i < 300 && t < f.far; ++i) {
             float e = marchBlocks(f.eye.xyz + t * rd, f, a, kClears), gap = spread * t;
-            if (e < 3.0f * gap) break;
+            if (e < NEARNESS(3.0f * gap, gap)) break;
             t += e - gap;
         }
         out[id.y * ((f.size.x + pass.block - 1) / pass.block) + id.x] = t;
@@ -783,7 +792,14 @@ enum ShaderLibrary {
     }
     kernel void geometry(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], constant Pass& pass [[buffer(2)]],
                          device const float* in [[buffer(3)]], device Record* out [[buffer(4)]],
-                         device const float* cleared [[buffer(5)]], constant float* edges [[buffer(6)]], uint2 id [[thread_position_in_grid]]) {
+                         device const float* cleared [[buffer(5)]], constant float* edges [[buffer(6)]],
+    #if PASSING
+                         device half2* passed [[buffer(7)]],
+    #endif
+                         uint2 id [[thread_position_in_grid]]) {
+    #if PASSING
+        float passing = 0; int taken = 0; bool counts = true;
+    #endif
         const Aim look = aim(id, 1, f, edges); const float3 eye = f.eye.xyz, rd = look.rd, light = f.light.xyz; const float pixel = look.pixel;
         int owner; SolvedHit hit = solveAll(eye, rd, a, owner);
         if (kFolds || kMarches) {
@@ -801,6 +817,10 @@ enum ShaderLibrary {
                 for (int i = 0; i < int(f.steps) && t < stop; ++i) {
                     float tear = 1e9f, e = marchRest(eye + t * rd, f, a, who, tear);
                     if (e < f.hitSize * pixel * t * f.step) { landed = true; break; }
+    #if PASSING
+                    const float touch = max(0.0008f * t + 0.0005f * f.unit, kPixels * pixel * t); counts = counts && e > touch;
+                    if (counts) passing += max(kNear - e / f.unit, 0.0f) * smoothstep(touch, 2.0f * touch, e); ++taken;
+    #endif
                     t += kTears ? min(e, tear + 0.25f * pixel * t + 1e-5f) : e;   // to the tear, and just across (step_to_cut)
                 }
                 if (landed) { hit.t = t; owner = who; hit.normal = slope(eye + t * rd, 0.5f * pixel * t, f, a); }
@@ -822,6 +842,9 @@ enum ShaderLibrary {
             }
         }
         out[id.y * f.size.x + id.x] = r;
+    #if PASSING
+        passed[id.y * f.size.x + id.x] = half2(half(0.25f * passing), half(min(float(taken) / 100.0f, 1.0f)));
+    #endif
     }
     """
 
@@ -889,14 +912,33 @@ enum ShaderLibrary {
         } else for (int i = 0; i < count - 1; ++i) if (t >= stops[i].w && t <= stops[i + 1].w) { a = i; b = i + 1; const float gap = stops[b].w - stops[a].w; x = gap > 0 ? (t - stops[a].w) / gap : 0.0f; break; }
         return mix(stops[a].rgb, stops[b].rgb, mix(x, x * x * (3.0f - 2.0f * x), smoothing));
     }
-    // One pixel the way the app colours it: gradient, sun and spotlight, fog, then the grade. Linear light, 0 to 1.
-    static float3 painted(Record r, Paint paint, float3 rd, constant Frame& f, constant float4* v) {
+    AIR_FUNCTIONS
+    #if AIR
+    #define AIR_TAKEN , float2 passing, constant float4* air
+    #define AIR_GIVEN , passing, air
+    #define THROUGH_AIR(C) C = throughAir(C, r, rd, passing, f, air);
+    #if PASSING
+    #define AIR_BUFFERS , constant float4* air [[buffer(8)]], device const half2* passed [[buffer(9)]]
+    #define AIR_READ const float2 passing = float2(passed[id.y * f.size.x + id.x]);
+    #else
+    #define AIR_BUFFERS , constant float4* air [[buffer(8)]]
+    #define AIR_READ const float2 passing = 0;
+    #endif
+    #else
+    #define AIR_TAKEN
+    #define AIR_GIVEN
+    #define THROUGH_AIR(C)
+    #define AIR_BUFFERS
+    #define AIR_READ
+    #endif
+    // One pixel the way the app colours it: gradient, sun and spotlight, what lies in between, then the grade. Linear light, 0 to 1.
+    static float3 painted(Record r, Paint paint, float3 rd, constant Frame& f, constant float4* v AIR_TAKEN) {
         float3 c = 0; const float inverse = v[4].z; const half4 orbit = paint.orbit;
         if (r.owner != kNothing) {
             const float3 n = unpackNormal(r.normal), p = f.eye.xyz + r.t * rd; const int mapping = int(v[0].y); float t = orbit.x;
             if (mapping == 1) t = orbit.y; else if (mapping == 2) t = saturate(r.t * inverse * 0.1f); else if (mapping == 3) t = orbit.z;
             else if (mapping == 4) t = saturate(n.y * 0.5f + 0.5f); else if (mapping == 5) t = mix(float(orbit.x), float(orbit.y), saturate(v[1].z));
-            const float3 own = gradientAt(fract(t * v[0].z + v[0].w), v + 10, int(v[0].x), v[1].x, v[1].y > 0);
+            const float3 own = gradientAt(fract(t * v[0].z + v[0].w), v + 9, int(v[0].x), v[1].x, v[1].y > 0);
             const float3 to = (v[3].xyz - p) * inverse; const float far = max(length(to), 1e-6f); const float3 spot = to / far, warm = 1.0f + clamp(v[4].x, -1.0f, 1.0f) * float3(0.25f, 0, -0.45f);
             const float bright = max(dot(spot, n), 0.0f) * pow(far, -2.25f) * 0.25f * v[3].w * float(paint.shade.y), sunny = max(dot(v[2].xyz, n), 0.0f) * v[2].w * float(paint.shade.x) * (r.light > 0 ? 1.0f : 0.0f);
             const float ambient = (0.15f + 0.1f * (n.y * 0.5f + 0.5f)) * mix(1.0f, float(orbit.w), v[1].w);
@@ -904,32 +946,32 @@ enum ShaderLibrary {
             const float edge = max(1.0f - saturate(-dot(n, rd)), 0.0f), glance = 0.04f + 0.96f * edge * edge * edge * edge * edge;
             c += 2.0f * glance * (pow(max(dot(n, normalize(spot - rd)), 1e-6f), v[4].y) * bright * warm + pow(max(dot(n, normalize(v[2].xyz - rd)), 1e-6f), v[4].y) * sunny);
         }
-        if (v[5].w > 1e-4f) c = mix(v[5].rgb, c, r.owner == kNothing ? 0.0f : saturate(exp(1.5f - 2.0f * r.t * inverse * v[5].w)));
+        THROUGH_AIR(c)
         c = clamp(c, 0.0f, 8.0f);
         if (v[4].w > 0) {   // around the colour wheel
             const float3 y = float3(dot(c, float3(0.299f, 0.587f, 0.114f)), dot(c, float3(0.596f, -0.274f, -0.322f)), dot(c, float3(0.211f, -0.523f, 0.312f)));
-            const float i = y.y * v[9].x - y.z * v[9].y, q = y.y * v[9].y + y.z * v[9].x;
+            const float i = y.y * v[8].x - y.z * v[8].y, q = y.y * v[8].y + y.z * v[8].x;
             c = mix(c, saturate(float3(y.x + 0.956f * i + 0.621f * q, y.x - 0.272f * i - 0.647f * q, y.x - 1.106f * i + 1.703f * q)), v[4].w);
         }
-        c = mix(float3(dot(c, float3(0.2126f, 0.7152f, 0.0722f))), c, v[7].x); c = (c - 0.5f) * v[7].y + 0.5f;
-        if (v[6].w > 1e-3f) {
-            const float light = dot(c, float3(0.299f, 0.587f, 0.114f)), from = mix(0.52f, 0.22f, v[6].w);
-            c += mix(v[6].rgb, saturate(c + 0.08f), 0.35f) * smoothstep(from - 0.18f, from + 0.18f, light) * (0.18f + 1.25f * v[6].w);
+        c = mix(float3(dot(c, float3(0.2126f, 0.7152f, 0.0722f))), c, v[6].x); c = (c - 0.5f) * v[6].y + 0.5f;
+        if (v[5].w > 1e-3f) {
+            const float light = dot(c, float3(0.299f, 0.587f, 0.114f)), from = mix(0.52f, 0.22f, v[5].w);
+            c += mix(v[5].rgb, saturate(c + 0.08f), 0.35f) * smoothstep(from - 0.18f, from + 0.18f, light) * (0.18f + 1.25f * v[5].w);
         }
-        c *= 1.0f + v[7].w;
-        c = mix(float3(dot(c, float3(0.299f, 0.587f, 0.114f))), c, 1.0f + (1.0f - max(c.r, max(c.g, c.b))) * v[8].x);
-        c += v[8].y * (1.0f - c);
-        if (abs(v[8].z) > 1e-3f) { const float3 d = c - 0.5f; c = sign(d) * 0.5f * pow(abs(d) * 2.0f, 1.0f / (1.0f + 0.7f * v[8].z)) + 0.5f; }
+        c *= 1.0f + v[6].w;
+        c = mix(float3(dot(c, float3(0.299f, 0.587f, 0.114f))), c, 1.0f + (1.0f - max(c.r, max(c.g, c.b))) * v[7].x);
+        c += v[7].y * (1.0f - c);
+        if (abs(v[7].z) > 1e-3f) { const float3 d = c - 0.5f; c = sign(d) * 0.5f * pow(abs(d) * 2.0f, 1.0f / (1.0f + 0.7f * v[7].z)) + 0.5f; }
         c = max(c, 0.0f);
-        c = mix(min(c, 1.0f), saturate(c * (2.51f * c + 0.03f) / (c * (2.43f * c + 0.59f) + 0.14f)), v[8].w);
-        return saturate(pow(max(c, 1e-4f), v[7].z));
+        c = mix(min(c, 1.0f), saturate(c * (2.51f * c + 0.03f) / (c * (2.43f * c + 0.59f) + 0.14f)), v[7].w);
+        return saturate(pow(max(c, 1e-4f), v[6].z));
     }
     kernel void look(constant Frame& f [[buffer(0)]], constant Look& look [[buffer(1)]], constant float4* colors [[buffer(2)]],
                      device const Record* in [[buffer(3)]], device uchar4* out [[buffer(4)]], constant float* edges [[buffer(6)]],
-                     constant float4* palette [[buffer(5)]], device const Paint* orbits [[buffer(7)]], uint2 id [[thread_position_in_grid]]) {
-        const Record r = in[id.y * f.size.x + id.x];
+                     constant float4* palette [[buffer(5)]], device const Paint* orbits [[buffer(7)]] AIR_BUFFERS, uint2 id [[thread_position_in_grid]]) {
+        const Record r = in[id.y * f.size.x + id.x]; AIR_READ
         if (palette[0].x > 0) {
-            out[id.y * f.size.x + id.x] = uchar4(uchar3(encoded(painted(r, orbits[id.y * f.size.x + id.x], aim(id, 1, f, edges).rd, f, palette)) * 255.0f + 0.5f), 255); return;
+            out[id.y * f.size.x + id.x] = uchar4(uchar3(encoded(painted(r, orbits[id.y * f.size.x + id.x], aim(id, 1, f, edges).rd, f, palette AIR_GIVEN)) * 255.0f + 0.5f), 255); return;
         }
         float3 c = look.sky.rgb * mix(1.15f, 0.6f, saturate(0.5f - aim(id, 1, f, edges).rd.y));
         if (r.owner != kNothing) {
@@ -937,6 +979,7 @@ enum ShaderLibrary {
             const float4 whole = colors[r.owner & 0xffffff]; const float3 own = whole.w > 0 ? colors[uint(whole.w) + (r.owner >> 24)].rgb : whole.rgb;
             c = own * (look.ambient * (0.65f + 0.35f * n.y) * (0.5f + look.sky.rgb) + (1.0f - look.ambient) * r.light);
         }
+        { const float3 rd = aim(id, 1, f, edges).rd; (void)rd; THROUGH_AIR(c) }
         out[id.y * f.size.x + id.x] = uchar4(uchar3(encoded(saturate(c)) * 255.0f + 0.5f), 255);
     }
     // Where a ray found nothing the depth is as far as can be but not 0: a headset takes 0 for a pixel nobody drew.

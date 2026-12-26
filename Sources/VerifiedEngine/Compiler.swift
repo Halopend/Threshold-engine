@@ -13,6 +13,8 @@ public struct CompiledScene: Sendable {
     public let marchesNearby: Bool
     /// Whether a palette asks for more about each hit than the record holds.
     public let gathers: Bool
+    /// Whether an atmosphere asks how close rays passed to surfaces.
+    public let countsPassing: Bool
 }
 
 /// How nodes with an equation are drawn. `marched` exists to compare against.
@@ -96,6 +98,7 @@ public enum SceneCompiler {
         }
         let count = max(next, 1)
         let source = """
+        #define PASSING \(scene.readsPassing ? 1 : 0)
         \(ShaderLibrary.common)
         struct Arena { float v[\(count)]; };
         \(isLocked ? "constant float kLocked[] = { \(pack(scene).map { $0.isFinite ? "\($0)f" : "0.0f" }.joined(separator: ", ")) };" : "")
@@ -135,7 +138,7 @@ public enum SceneCompiler {
         \(ShaderLibrary.geometryPasses)
         \(scene.palette == nil ? "" : ShaderLibrary.orbits(orbits, alongside))
         """
-        return CompiledScene(geometrySource: source, layout: layout, wordCount: count, hasMarchedNodes: hasMarched, marchesNearby: scene.clearing != nil && !bent.isEmpty, gathers: scene.palette != nil)
+        return CompiledScene(geometrySource: source, layout: layout, wordCount: count, hasMarchedNodes: hasMarched, marchesNearby: scene.clearing != nil && !bent.isEmpty, gathers: scene.palette != nil, countsPassing: scene.readsPassing)
     }
 
     /// What a palette colours by, at a point of node `index`. A repeat's level is in the hit record already.

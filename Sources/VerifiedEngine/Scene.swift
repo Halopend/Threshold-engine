@@ -249,6 +249,9 @@ public struct Scene: Sendable {
     public var clearing: Clearing?
     /// The app's way of colouring. Without one, each node has its own colour under one light.
     public var palette: Palette?
+    /// What lies between the eye and the surfaces, from the first applied to the last.
+    public var atmospheres: [Atmosphere] = []
+    var readsPassing: Bool { atmospheres.contains(where: \.readsPassing) }
     /// In seconds. Only colours that pulse read it.
     public var time = 0.0
     public init(nodes: [Node], light: SIMD3<Float> = SIMD3(0.5, 0.8, 0.45), sky: SIMD3<Float> = SIMD3(0.55, 0.68, 0.85), ambient: Float = 0.25, clearing: Clearing? = nil) {

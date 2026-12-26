@@ -33,6 +33,8 @@ public struct SceneFile: Sendable {
         var changed = scene; changed.nodes[0].content = .formula(f); return changed
     }
 
+    public static let fogID = "threshold.atmosphere.fog", glowID = "threshold.atmosphere.glow"
+
     /// The names the app gives its own fractals. Those a scene brings along go by their file's name.
     public static func formulas(_ files: [FormulaFile]) -> [String: FormulaFile] {
         let own = ["Kleinian": "kleinian", "Mandelbox": "mandelbox", "Theli Pseudo Kleinian": "theliPseudoKleinian", "Mandelbulb": "mandelbulb", "Menger Sponge": "menger", "Quaternion Julia": "quaternionJulia", "Octahedron": "octahedron", "Menger Sphere": "mengerSphere"]
@@ -40,7 +42,8 @@ public struct SceneFile: Sendable {
     }
 
     /// - Parameter formulas: by the name the app gives each fractal, such as `kleinian`.
-    public init(data: Data, formulas: [String: FormulaFile]) throws {
+    /// - Parameter atmospheres: those a scene may ask for, by their files' IDs.
+    public init(data: Data, formulas: [String: FormulaFile], atmospheres: [AtmosphereFile] = []) throws {
         struct Bubble { var on = false, radius: Float = 1.8, shape: Float = 0, fades = true, fade: Float = 0.1, strength: Float = 0.5 }
         struct Body: Decodable {
             struct Warp: Decodable {
@@ -62,7 +65,7 @@ public struct SceneFile: Sendable {
             struct Colours: Decodable { var gradient: Gradient? }
             struct Effect: Decodable { var enabled: Bool?, intensity: Float?, strength: Float?, speed: Float?, mirrorLoop: Bool?, colorRed: Float?, colorGreen: Float?, colorBlue: Float? }
             struct Lights: Decodable { var spotAzimuth: Float?, spotElevation: Float?, spotWarmth: Float?, sunAzimuth: Float?, sunElevation: Float?, sunStrength: Float? }
-            var gradientState: Colours?, colorMix: Float?, colorIterations: Float?, fogEffect: Effect?, bloomEffect: Effect?, gradientCycleEffect: Effect?, hueRotationEffect: Effect?
+            var gradientState: Colours?, colorMix: Float?, colorIterations: Float?, fogEffect: Effect?, glowEffect: Effect?, bloomEffect: Effect?, gradientCycleEffect: Effect?, hueRotationEffect: Effect?
             var lights: Lights?, lightingMode: String?, lightingSoftness: Float?, spotlightBrightness: Float?, aoStrength: Float?, tonemapStrength: Float?
             var colorSchemeSaturation: Float?, colorSchemeContrast: Float?, colorSchemeGamma: Float?, colorSchemeVibrance: Float?, colorSchemeShadows: Float?, colorSchemeHighlights: Float?, colorSchemeCurve: Float?
             var spaceWarpOps: [Warp]?, boundingShapeEnabled: Bool?, sphereProjectionEnabled: Bool?, sphericalInversionMode: String?, boundToSpaceEnabled: Bool?, linearRailEffect: Switch?, sceneState: State?
@@ -124,13 +127,23 @@ public struct SceneFile: Sendable {
             }
             p.sun = turn.act(sun); p.sunStrength = (0.15 + 0.05 * softness) * (l?.sunStrength ?? 1); p.spot = position + size * turn.act(spot); p.spotWarmth = l?.spotWarmth ?? 0
             let intensity: Float = 0.7 + 0.5 * vibrance; p.spotStrength = bright * (intensity + (1 - intensity) * softness) * (body.spotlightBrightness ?? 1); p.shininess = 20 + 90 * (1 - softness)
-            if let fog = body.fogEffect, fog.enabled ?? true { p.fog = color(fog, SIMD3(0.01, 0.015, 0.02)); p.fogAmount = (fog.intensity ?? 0.32) * min(max(size, 1e-4), 1) }
             if let bloom = on(body.bloomEffect) { p.bloom = color(bloom, SIMD3(1, 0.96, 0.88)); p.bloomStrength = bloom.strength ?? 0.2 }
             if let cycle = on(body.gradientCycleEffect) { p.cycling = cycle.speed ?? 0.1 }
             if let hue = on(body.hueRotationEffect) { p.hueSpeed = hue.speed ?? 0.1; p.hueAmount = hue.intensity ?? 0.5 }
             p.saturation = body.colorSchemeSaturation ?? 1.7; p.contrast = body.colorSchemeContrast ?? 1; p.gamma = body.colorSchemeGamma ?? 1; p.vibrance = vibrance
             p.shadows = body.colorSchemeShadows ?? 0; p.highlights = body.colorSchemeHighlights ?? 0; p.curve = body.colorSchemeCurve ?? 0; p.tonemap = body.tonemapStrength ?? 0
             return p
+        }
+        // The app's own settings for fog and glow are files here, in the order the app applies them.
+        var between: [Atmosphere] = []
+        func add(_ id: String, _ effect: Body.Effect, _ amount: Float, _ usual: SIMD3<Float>) {
+            guard let file = atmospheres.first(where: { $0.id == id }) else { lost.append(id == Self.fogID ? "Fog" : "Glow"); return }
+            between.append(file.atmosphere([0: amount, 1: effect.colorRed ?? usual.x, 2: effect.colorGreen ?? usual.y, 3: effect.colorBlue ?? usual.z]))
+        }
+        if scene.palette != nil {
+            if let fog = body.fogEffect, fog.enabled ?? true { add(Self.fogID, fog, (fog.intensity ?? 0.32) * min(max(size, 1e-4), 1), SIMD3(0.01, 0.015, 0.02)) }
+            if let glow = body.glowEffect, glow.enabled == true, let amount = glow.intensity, amount > 0 { add(Self.glowID, glow, amount, SIMD3(0.95, 0.97, 1)) }
+            scene.atmospheres = between
         }
         func read(_ o: Body.Warp) -> [Transform]? {
             func v(_ a: [Float]?, _ standard: SIMD3<Float>) -> SIMD3<Float> { a.map { $0.count == 3 ? SIMD3($0[0], $0[1], $0[2]) : standard } ?? standard }

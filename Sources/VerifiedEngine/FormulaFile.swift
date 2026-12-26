@@ -11,11 +11,11 @@ public struct FormulaFile: Sendable, Identifiable {
         public var id: Int { index }
     }
     public enum Problem: Error, LocalizedError {
-        case format(String), kind(String), signature(Int), missing(String), forbidden(String), helper(String)
+        case format(String), kind(String, String), signature(Int), missing(String), forbidden(String), helper(String)
         public var errorDescription: String? {
             switch self {
             case .format(let why): "This is not a formula file: \(why)"
-            case .kind(let kind): "This file holds a \(kind) effect. Only distance formulas can be a shape."
+            case .kind(let kind, let wanted): "This file holds a \(kind) effect, not a \(wanted) one."
             case .signature(let n): "This formula uses signature \(n). The engine reads signature 1."
             case .missing(let name): "The source has no function named \(name)."
             case .forbidden(let word): "A formula may not contain \(word)."
@@ -39,32 +39,7 @@ public struct FormulaFile: Sendable, Identifiable {
     /// - Parameter helpers: formulas this one may call. A file names the ones it needs, or, from before
     ///   files did that, simply calls them.
     public init(data: Data, helpers: [FormulaFile] = []) throws {
-        /// Both versions of the format, and the same object inside a scene.
-        struct Body: Decodable {
-            struct Contract: Decodable { var version: Int?, dependencies: [String]? }
-            struct Param: Decodable { var index: Int, name: String, `default`: Float, min: Float, max: Float, step: Float?, isBool: Bool?, isHidden: Bool? }
-            var kind: String?, id: String, name: String, author: String?, source: String?, metalSource: String?
-            var entry: String?, functionStem: String?, abi: Int?, shaderContract: Contract?, dependencies: [String]?
-            var params: [Param]?, defaultIterations: Int?
-        }
-        struct File: Decodable { var threshfx: Int?, version: Int?, effect: Body?, formula: Body? }
-        let body: Body
-        do {
-            let file = try JSONDecoder().decode(File.self, from: data)
-            if let version = file.threshfx, version != 2 { throw Problem.format("it needs a newer version (\(version)).") }
-            guard let found = file.effect ?? file.formula else { throw Problem.format("it has no effect in it.") }
-            body = found
-        } catch let error as DecodingError { throw Problem.format("\(error.localizedDescription)") }
-        if let kind = body.kind, kind != "fractal" { throw Problem.kind(kind) }
-        let signature = body.abi ?? body.shaderContract?.version ?? 1
-        guard signature == 1 else { throw Problem.signature(signature) }
-        guard let text = body.source ?? body.metalSource, let entry = body.entry ?? body.functionStem.map({ "DE_" + $0 }) else { throw Problem.format("it has no source.") }
-        // The name goes into the program, so it has to be only a name.
-        guard entry.wholeMatch(of: /[A-Za-z_][A-Za-z0-9_]*/) != nil else { throw Problem.format("its function has no usable name.") }
-        let code = text.replacing(/\/\/[^\n]*/, with: "")
-        // A formula is a few functions. It may not read files while compiling, or add passes and buffers.
-        for word in ["#include", "#import", "#pragma", "__has_include", "[[", "namespace", "??/"] where code.contains(word) { throw Problem.forbidden(word) }
-        if let word = code.firstMatch(of: /\b(kernel|vertex|fragment)\b/) { throw Problem.forbidden(String(word.1)) }
+        let body = try EffectBody.read(data, kind: "fractal"), (text, entry) = try body.code()
         guard Self.defines(entry + "_Dist", in: text) else { throw Problem.missing(entry + "_Dist") }
 
         gathers = Self.defines(entry, in: text)
@@ -80,35 +55,12 @@ public struct FormulaFile: Sendable, Identifiable {
         notes = [("THRESHOLD_CUSTOM_RADIAL_REPEAT", "It jumps at the edge of every scale step, and asks the marcher to stop there. This engine does not, so holes are possible."),
                  ("THRESHOLD_CUSTOM_NORMAL_GRADIENT", "It brings its own shading direction. This engine measures the direction instead.")].filter { text.contains("#define " + $0.0) }.map(\.1)
         sharesRays = !text.contains("#define THRESHOLD_CUSTOM_RADIAL_REPEAT")
-        let declared = Self.declared(in: text)
-        parameters = body.params.map { list in
-            list.filter { $0.isHidden != true }.compactMap { Self.parameter($0.index, $0.name, $0.default, $0.min, $0.max, $0.step, $0.isBool == true) }
-        } ?? declared
+        parameters = body.parameters(declaredIn: text)
     }
 
     public init(contentsOf url: URL, helpers: [FormulaFile] = []) throws { try self.init(data: Data(contentsOf: url), helpers: helpers) }
 
     private static func defines(_ name: String, in text: String) -> Bool { text.firstMatch(of: try! Regex("\\bfloat\\s+\(name)\\s*\\(")) != nil }
-
-    private static func parameter(_ index: Int, _ name: String, _ initial: Float, _ low: Float, _ high: Float, _ step: Float?, _ isSwitch: Bool) -> Parameter? {
-        guard (0..<16).contains(index), low < high, low.isFinite, high.isFinite, initial.isFinite else { return nil }
-        return Parameter(index: index, name: name, initial: min(max(initial, low), high), range: low...high, step: step ?? 0, isSwitch: isSwitch)
-    }
-
-    /// `// @param 0 "Name" default=1 min=0 max=2 step=0.1 bool` and `// @choice 0 "Name" value=1`.
-    private static func declared(in text: String) -> [Parameter] {
-        var all: [Parameter] = []
-        for line in text.split(separator: "\n") {
-            guard let m = line.firstMatch(of: /^\s*\/\/\s*@(param|choice)\s+(\d+)\s+"((?:[^"\\]|\\.)+)"(.*)$/), let index = Int(m.2) else { continue }
-            let name = String(m.3.replacing(/\\(.)/) { $0.1 }), words = m.4.split(separator: " ")
-            func value(_ key: String) -> Float? { words.first { $0.hasPrefix(key + "=") }.flatMap { Float($0.dropFirst(key.count + 1)) } }
-            if m.1 == "choice" {
-                if let i = all.firstIndex(where: { $0.index == index }), let v = value("value") { all[i].choices.append((name, v)) }
-            } else if !words.contains("hidden"), !all.contains(where: { $0.index == index }), let initial = value("default"), let low = value("min"), let high = value("max"),
-                      let made = parameter(index, name, initial, low, high, value("step"), words.contains("bool")) { all.append(made) }
-        }
-        return all
-    }
 
     /// A shape from this file. All of these are values: changing one never compiles.
     /// - Parameters:
@@ -122,16 +74,13 @@ public struct FormulaFile: Sendable, Identifiable {
         for (index, value) in values where slots.indices.contains(index) { slots[index] = value }
         let m = simd_float3x3(turn ?? simd_quatf(angle: 0, axis: SIMD3(0, 1, 0)))
         // Named after its source, so two files never clash and the same file is compiled once.
-        var hash: UInt64 = 0xcbf29ce484222325
-        for byte in (entry + source).utf8 { hash = (hash ^ UInt64(byte)) &* 0x100000001b3 }
-        let name = "formula_" + String(hash, radix: 16)
-        let macros = Set(source.matches(of: /(?m)^[ \t]*#[ \t]*define[ \t]+([A-Za-z_][A-Za-z0-9_]*)/).map { String($0.1) }).sorted()
+        let name = "formula_" + EffectBody.hash(entry + source)
         return Formula(function: name, source: """
         namespace \(name)_file {
         using namespace formula_support;
         \(source)
         }
-        \(macros.map { "#undef \($0)" }.joined(separator: "\n"))
+        \(EffectBody.undefining(source))
         static float \(name)(float3 p, constant float* v) {
             formula_support::FormulaParams fp;
             for (int i = 0; i < 16; ++i) fp.params[i] = v[i + 1];
@@ -154,7 +103,7 @@ public struct FormulaFile: Sendable, Identifiable {
     }
 
     /// What the format promises a formula: its parameters, and the helpers every formula could call.
-    private static let support = """
+    static let support = """
     #ifndef FORCE_INLINE
     #define FORCE_INLINE static inline __attribute__((always_inline))
     #endif
@@ -208,4 +157,80 @@ public struct FormulaFile: Sendable, Identifiable {
     FORCE_INLINE float3 mapProjectToSphere(float3 p, float radius) { float l = dot(p, p); return l <= 1e-12f ? float3(radius, 0, 0) : p * (radius * rsqrt(l)); }
     }
     """
+}
+
+/// What every kind of `.threshfx` file holds. Both versions of the format, and the same object inside a scene.
+struct EffectBody: Decodable {
+    struct Contract: Decodable { var version: Int?, dependencies: [String]? }
+    struct Param: Decodable { var index: Int, name: String, `default`: Float, min: Float, max: Float, step: Float?, isBool: Bool?, isHidden: Bool? }
+    // On a line of its own: in one list with optional ones, a debug build does not compile.
+    var id: String, name: String
+    var kind: String?, author: String?, source: String?, metalSource: String?
+    var entry: String?, functionStem: String?, abi: Int?, shaderContract: Contract?, dependencies: [String]?
+    var params: [Param]?, defaultIterations: Int?
+}
+
+extension EffectBody {
+    static func read(_ data: Data, kind wanted: String) throws -> EffectBody {
+        struct File: Decodable { var threshfx: Int?, version: Int?, effect: EffectBody?, formula: EffectBody? }
+        let body: EffectBody
+        do {
+            let file = try JSONDecoder().decode(File.self, from: data)
+            if let version = file.threshfx, version != 2 { throw FormulaFile.Problem.format("it needs a newer version (\(version)).") }
+            guard let found = file.effect ?? file.formula else { throw FormulaFile.Problem.format("it has no effect in it.") }
+            body = found
+        } catch let error as DecodingError { throw FormulaFile.Problem.format("\(error.localizedDescription)") }
+        if (body.kind ?? "fractal") != wanted { throw FormulaFile.Problem.kind(body.kind ?? "fractal", wanted) }
+        let signature = body.abi ?? body.shaderContract?.version ?? 1
+        guard signature == 1 else { throw FormulaFile.Problem.signature(signature) }
+        return body
+    }
+
+    /// Its source and the name of its function, once both are safe to compile.
+    func code() throws -> (String, String) {
+        let prefix = kind == "atmosphere" ? "Atmosphere_" : "DE_"
+        guard let text = source ?? metalSource, let entry = entry ?? functionStem.map({ prefix + $0 }) else { throw FormulaFile.Problem.format("it has no source.") }
+        // The name goes into the program, so it has to be only a name.
+        guard entry.wholeMatch(of: /[A-Za-z_][A-Za-z0-9_]*/) != nil else { throw FormulaFile.Problem.format("its function has no usable name.") }
+        let code = text.replacing(/\/\/[^\n]*/, with: "")
+        // An effect is a few functions. It may not read files while compiling, or add passes and buffers.
+        for word in ["#include", "#import", "#pragma", "__has_include", "[[", "namespace", "??/"] where code.contains(word) { throw FormulaFile.Problem.forbidden(word) }
+        if let word = code.firstMatch(of: /\b(kernel|vertex|fragment)\b/) { throw FormulaFile.Problem.forbidden(String(word.1)) }
+        return (text, entry)
+    }
+
+    func parameters(declaredIn text: String) -> [FormulaFile.Parameter] {
+        params.map { list in
+            list.filter { $0.isHidden != true }.compactMap { Self.parameter($0.index, $0.name, $0.default, $0.min, $0.max, $0.step, $0.isBool == true) }
+        } ?? Self.declared(in: text)
+    }
+
+    /// Names a function after its source, so two files never clash and the same file is compiled once.
+    static func hash(_ text: String) -> String {
+        var hash: UInt64 = 0xcbf29ce484222325; for byte in text.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100000001b3 }
+        return String(hash, radix: 16)
+    }
+    static func undefining(_ source: String) -> String {
+        Set(source.matches(of: /(?m)^[ \t]*#[ \t]*define[ \t]+([A-Za-z_][A-Za-z0-9_]*)/).map { String($0.1) }).sorted().map { "#undef \($0)" }.joined(separator: "\n")
+    }
+
+    private static func parameter(_ index: Int, _ name: String, _ initial: Float, _ low: Float, _ high: Float, _ step: Float?, _ isSwitch: Bool) -> FormulaFile.Parameter? {
+        guard (0..<16).contains(index), low < high, low.isFinite, high.isFinite, initial.isFinite else { return nil }
+        return .init(index: index, name: name, initial: min(max(initial, low), high), range: low...high, step: step ?? 0, isSwitch: isSwitch)
+    }
+
+    /// `// @param 0 "Name" default=1 min=0 max=2 step=0.1 bool` and `// @choice 0 "Name" value=1`.
+    private static func declared(in text: String) -> [FormulaFile.Parameter] {
+        var all: [FormulaFile.Parameter] = []
+        for line in text.split(separator: "\n") {
+            guard let m = line.firstMatch(of: /^\s*\/\/\s*@(param|choice)\s+(\d+)\s+"((?:[^"\\]|\\.)+)"(.*)$/), let index = Int(m.2) else { continue }
+            let name = String(m.3.replacing(/\\(.)/) { $0.1 }), words = m.4.split(separator: " ")
+            func value(_ key: String) -> Float? { words.first { $0.hasPrefix(key + "=") }.flatMap { Float($0.dropFirst(key.count + 1)) } }
+            if m.1 == "choice" {
+                if let i = all.firstIndex(where: { $0.index == index }), let v = value("value") { all[i].choices.append((name, v)) }
+            } else if !words.contains("hidden"), !all.contains(where: { $0.index == index }), let initial = value("default"), let low = value("min"), let high = value("max"),
+                      let made = parameter(index, name, initial, low, high, value("step"), words.contains("bool")) { all.append(made) }
+        }
+        return all
+    }
 }

@@ -53,7 +53,8 @@ final class VisionModel {
         func files(_ folder: String, _ kind: String) -> [URL] { ((try? FileManager.default.contentsOfDirectory(at: root.appending(path: folder), includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension.hasPrefix(kind) } }
         let kleinian = try? FormulaFile(contentsOf: root.appending(path: "Formulas/Kleinian.threshfx"))
         let formulas = SceneFile.formulas((files("Formulas", "threshfx") + files("Examples/Formulas/DE", "threshfx")).compactMap { try? FormulaFile(contentsOf: $0, helpers: kleinian.map { [$0] } ?? []) })
-        scenes = ["Examples/Scenes", "Examples/Mixed", "Examples/Music Presets", "Scenes"].flatMap { files($0, "thresh") }.compactMap { try? SceneFile(data: Data(contentsOf: $0), formulas: formulas) }
+        let atmospheres = files("Formulas/Atmospheres", "threshfx").compactMap { try? AtmosphereFile(contentsOf: $0) }
+        scenes = ["Examples/Scenes", "Examples/Mixed", "Examples/Music Presets", "Scenes"].flatMap { files($0, "thresh") }.compactMap { try? SceneFile(data: Data(contentsOf: $0), formulas: formulas, atmospheres: atmospheres) }
             .filter { $0.missing.isEmpty }.sorted { $0.name < $1.name }
         // `--scene name` starts there.
         let asked = CommandLine.arguments.firstIndex(of: "--scene").flatMap { CommandLine.arguments.dropFirst($0 + 1).first }

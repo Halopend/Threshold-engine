@@ -770,3 +770,12 @@ Whole frames, both eyes, fastest of 10, alternating. "Changed" is pixels more th
 | Start | **70.3** | 73.2 | 18.5 |
 
 *Start* was a little faster on the Mac and is a little slower here. It ran once, so that may be noise.
+
+### Fog and glow as files (2026-12-26)
+
+Both were compared at 1024 x 1024 on the development Mac, whole scenes with shadows, fastest of 12.
+
+- **Fog from a file is the fog that was built in:** no colour differs by more than 1 of 255 in *A Space Ring Odyssey*, and *Syncope* is the same to the byte. It takes the same time, 2.65 against 2.69 ms.
+- **Glow costs its scene what counting costs:** *Crystal Palace* 6.14 to 6.83 ms, *Blooming Blue* 6.12 to 7.24, *Flowers* 8.16 to 11.34. A block of rays has to stop earlier, and *Flowers* is close to surfaces everywhere.
+- **Against the app,** *Flowers* has a mean brightness of 165.8 to the app's 170.0. Without glow it had 105.7. Deep blues stay more saturated, because the glow is graded with the rest.
+- **Counting has to stop at a touch.** Counting down to this engine's finer hits made *Flowers* far too bright, 205.9: finer pixels take more steps along the same surface.
