@@ -5,7 +5,20 @@ enum ShaderLibrary {
     static let common = """
     #include <metal_stdlib>
     using namespace metal;
-    struct Frame { float4 eye, viewer, right, up, forward, light, lightRight, lightUp, marched, clearing; float unused, far; uint2 size; uint lightCells; float step; uint shadows; float hitSize; uint steps, passes; float corners, unit; float4 spot, grid; };
+    struct Frame { float4 eye, viewer, right, up, forward, light, lightRight, lightUp, marched, clearing; float unused, far; uint2 size; uint lightCells; float step; uint shadows; float hitSize; uint steps, passes; float corners, unit; float4 spot, grid, bounds, edge; };
+    // How far `p` is outside a solid of this radius around the middle: a ball at 0, a cube at 1 and what lies between, then a
+    // tetrahedron, an octahedron at 4, an icosahedron and a dodecahedron. Flat faces are the furthest of their planes, so no
+    // step of it goes too far. (Clear.to_face)
+    static float solidEdge(float3 p, float radius, float shape) {
+        const float3 q = abs(p);
+        if (shape <= 1.0f) { const float3 c = q - radius; return mix(length(p) - radius, length(max(c, 0.0f)) + min(max(c.x, max(c.y, c.z)), 0.0f), saturate(shape)); }
+        const float third = 0.57735027f;
+        if (shape < 2.5f) return third * (max(max(p.x + p.y + p.z, p.x - p.y - p.z), max(p.y - p.x - p.z, p.z - p.x - p.y)) - radius);
+        if (shape < 4.5f) return third * (q.x + q.y + q.z - radius);
+        const float3 s = q.yzx, l = q.zxy;
+        const float3 faces = shape < 5.5f ? 0.35682209f * s + 0.93417236f * l : 0.52573111f * (1.61803399f * q + s);
+        const float most = max(faces.x, max(faces.y, faces.z)); return (shape < 5.5f ? max(most, third * (q.x + q.y + q.z)) : most) - 0.85065081f * radius;
+    }
     struct Record { float t; uint normal, owner; float light; };   // owner: the node, and from bit 24 its level.   // the hit record: all the look pass knows
     struct Paint { half4 orbit; half2 shade, unused; };   // what a palette colours by
     struct SolvedHit { float t; float3 normal; int level; };   // level: of a repeat, 0 for its first shape
@@ -187,8 +200,7 @@ enum ShaderLibrary {
     static float3 placed(float4 p, constant float* w) { return float3(dot(float4(w[0], w[1], w[2], w[3]), p), dot(float4(w[4], w[5], w[6], w[7]), p), dot(float4(w[8], w[9], w[10], w[11]), p)); }
     // Room cleared around the viewer, `v` away along the node's axes. (clearing_safe, clearing_adds)
     static float cleared(float d, float3 v, constant Frame& f) {
-        const float radius = f.clearing.x, fade = f.clearing.z; const float3 c = abs(v) - radius;
-        const float inside = -mix(length(v) - radius, length(max(c, 0.0f)) + min(max(c.x, max(c.y, c.z)), 0.0f), f.clearing.y);
+        const float fade = f.clearing.z, inside = -solidEdge(v, f.clearing.x, f.clearing.y);
         const float soft = max(fade - abs(d - inside), 0.0f);
         return mix(d, max(d, inside) + soft * soft / (4.0f * fade), f.clearing.w);
     }
@@ -502,6 +514,10 @@ enum ShaderLibrary {
         const float r2 = length_squared(m.p), r = sqrt(r2), k = r2 < v[1] ? v[1] / max(r2, v[0]) : 1.0f;
         radial(m, float3(0), m.p, r, mix(1.0f, k, v[2]), r2 > v[0] && v[2] > 0, r - sqrt(v[1])); return m;
     }
+    // Words: the ball's radius, amount. (projection_isRadial)
+    static Warp mapProjection(Warp m, constant float* v) {
+        const float r = length(m.p); radial(m, float3(0), m.p, r, mix(1.0f, v[0] / max(r, 1e-5f), v[1]), v[1] > 0, 0.0f); return m;
+    }
     // Words: limit on each axis, amount.
     template<bool REPEATS> static Warp mapBox(Warp m, constant float* v) {
         const float3 l = float3(v[0], v[1], v[2]);
@@ -514,10 +530,6 @@ enum ShaderLibrary {
     }
     static Warp mapOffset(Warp m, constant float* v) { m.p = mix(m.p, abs(m.p + float3(v[0], v[1], v[2])), v[3]); return m; }
     static float3 toUpright(float3 p, float3 n, bool back) { float3 v = float3(-n.z, 0, n.x); if (back) v = -v; const float3 w = cross(v, p); return p + w + cross(v, w) / (1.0f + n.y); }
-    // Words: the ball's radius, amount. (projection_isRadial)
-    static Warp mapProjection(Warp m, constant float* v) {
-        const float r = length(m.p); radial(m, float3(0), m.p, r, mix(1.0f, v[0] / max(r, 1e-5f), v[1]), v[1] > 0, 0.0f); return m;
-    }
     // Words: half a wedge, turn, axis, amount.
     static Warp mapKaleido(Warp m, constant float* v) {
         const float wedge = v[0]; const float3 n = float3(v[2], v[3], v[4]); const bool tilted = n.y < 0.999999f;
@@ -984,12 +996,19 @@ enum ShaderLibrary {
         c = mix(min(c, 1.0f), saturate(c * (2.51f * c + 0.03f) / (c * (2.43f * c + 0.59f) + 0.14f)), v[7].w);
         return saturate(pow(max(c, 1e-4f), v[6].z));
     }
+    // How much of a hit is left near the edge of the solid the scene is cut to.
+    static float kept(Record r, float3 rd, constant Frame& f) {
+        return f.edge.y > 0 && r.owner != kNothing ? 1.0f - smoothstep(-f.edge.y, 0.0f, solidEdge(f.eye.xyz + r.t * rd - f.bounds.xyz, f.bounds.w, f.edge.x)) : 1.0f;
+    }
     kernel void look(constant Frame& f [[buffer(0)]], constant Look& look [[buffer(1)]], constant float4* colors [[buffer(2)]],
                      device const Record* in [[buffer(3)]], device uchar4* out [[buffer(4)]], constant float* edges [[buffer(6)]],
                      constant float4* palette [[buffer(5)]], device const Paint* orbits [[buffer(7)]] AIR_BUFFERS, uint2 id [[thread_position_in_grid]]) {
         const Record r = in[id.y * f.size.x + id.x]; AIR_READ
+        const float left = kept(r, aim(id, 1, f, edges).rd, f);
+        // Where the room behind the scene shows, nothing hit is clear. What glows there is added to the room.
+        const uchar alpha = f.edge.w > 0 ? (r.owner == kNothing ? 0 : f.edge.z > 0 ? uchar(255.0f * left + 0.5f) : 255) : 255;
         if (palette[0].x > 0) {
-            out[id.y * f.size.x + id.x] = uchar4(uchar3(encoded(painted(r, orbits[id.y * f.size.x + id.x], aim(id, 1, f, edges).rd, f, palette AIR_GIVEN)) * 255.0f + 0.5f), 255); return;
+            out[id.y * f.size.x + id.x] = uchar4(uchar3(encoded(left * painted(r, orbits[id.y * f.size.x + id.x], aim(id, 1, f, edges).rd, f, palette AIR_GIVEN)) * 255.0f + 0.5f), alpha); return;
         }
         float3 c = look.sky.rgb * mix(1.15f, 0.6f, saturate(0.5f - aim(id, 1, f, edges).rd.y));
         if (r.owner != kNothing) {
@@ -998,7 +1017,7 @@ enum ShaderLibrary {
             c = own * (look.ambient * (0.65f + 0.35f * n.y) * (0.5f + look.sky.rgb) + (1.0f - look.ambient) * r.light);
         }
         { const float3 rd = aim(id, 1, f, edges).rd; (void)rd; THROUGH_AIR(c) }
-        out[id.y * f.size.x + id.x] = uchar4(uchar3(encoded(saturate(c)) * 255.0f + 0.5f), 255);
+        out[id.y * f.size.x + id.x] = uchar4(uchar3(encoded(left * saturate(c)) * 255.0f + 0.5f), alpha);
     }
     // Where a ray found nothing the depth is as far as can be but not 0: a headset takes 0 for a pixel nobody drew.
     // Which end is far depends on the projection: 0 on a headset, 1 in many windows.
@@ -1020,7 +1039,7 @@ enum ShaderLibrary {
             #define AT(X, Y) float3(picture[(Y) * f.size.x + (X)].rgb)
             stored = mix(mix(AT(a.x, a.y), AT(b.x, a.y), w.x), mix(AT(a.x, b.y), AT(b.x, b.y), w.x), w.y) / 255.0f;
         }
-        return { float4(decodes ? decoded(stored) : stored, 1), r.owner == kNothing ? clamp(-depths.x, 1e-7f, 1.0f - 1e-6f) : clamp((depths.y - depths.x * ahead) / ahead, 1e-7f, 1.0f) };
+        return { float4(decodes ? decoded(stored) : stored, float(picture[i].a) / 255.0f), r.owner == kNothing ? clamp(-depths.x, 1e-7f, 1.0f - 1e-6f) : clamp((depths.y - depths.x * ahead) / ahead, 1e-7f, 1.0f) };
     }
     // Puts the finished picture on screen.
     kernel void show(device const uchar4* picture [[buffer(0)]], texture2d<float, access::write> screen [[texture(0)]], uint2 id [[thread_position_in_grid]]) {

@@ -228,7 +228,7 @@ public struct Camera: Sendable {
 /// Whether there is one is structure. The rest are values.
 public struct Clearing: Sendable {
     public var radius: Float
-    /// 0 is a ball, 1 a cube, along each node's own axes.
+    /// 0 is a ball, 1 a cube, along each node's own axes. Then the solids of `Bounds.shape`.
     public var squareness: Float
     /// Width of the soft edge.
     public var fade: Float
@@ -236,6 +236,20 @@ public struct Clearing: Sendable {
     public var strength: Float
     public init(radius: Float, squareness: Float = 0, fade: Float = 0.1, strength: Float = 1) {
         self.radius = radius; self.squareness = squareness; self.fade = fade; self.strength = strength
+    }
+}
+
+/// A solid the whole scene is cut to. Whether there is one is structure, and everything is marched then. The rest are values.
+public struct Bounds: Sendable {
+    public var centre: SIMD3<Float>, radius: Float
+    /// 0 is a ball and 1 a cube, with all that lies between. 2 is a tetrahedron, 4 an octahedron, 5 an icosahedron, 6 a dodecahedron.
+    public var shape: Float
+    /// How far inside its edge the scene starts to darken. 0 is a clean cut.
+    public var fade: Float
+    /// Whether it also turns clear there, where the room shows.
+    public var fadesOut: Bool
+    public init(centre: SIMD3<Float> = .zero, radius: Float, shape: Float = 0, fade: Float = 0, fadesOut: Bool = false) {
+        self.centre = centre; self.radius = radius; self.shape = shape; self.fade = fade; self.fadesOut = fadesOut
     }
 }
 
@@ -247,6 +261,9 @@ public struct Scene: Sendable {
     public var sky: SIMD3<Float>
     public var ambient: Float
     public var clearing: Clearing?
+    public var bounds: Bounds?
+    /// Whether the room behind the scene shows where nothing is hit. Look only.
+    public var showsRoom = false
     /// The app's way of colouring. Without one, each node has its own colour under one light.
     public var palette: Palette?
     /// What surfaces look like, in place of the palette's own shading. nil is that shading.

@@ -118,16 +118,16 @@ public enum SceneCompiler {
         \(occlude)    return false;
         }
         constant bool kClears = \(scene.clearing != nil);
-        constant bool kTears = \(tears);
+        constant bool kTears = \(tears), kBounds = \(scene.bounds != nil);
         static float marchAll(float3 p, constant Frame& f, constant Arena& a, thread int& owner, thread float& tear) {
             const bool clearing = kClears;
             float best = 1e9f; owner = -1;
-        \(march)    return best;
+        \(march)    return kBounds ? max(best, solidEdge(p - f.bounds.xyz, f.bounds.w, f.edge.x)) : best;
         }
         // The same for a block of rays.
         static float marchBlocks(float3 p, constant Frame& f, constant Arena& a, bool clearing) {
             float best = 1e9f, tear = 1e9f; int owner;
-        \(blocks)    return min(best, tear);
+        \(blocks)    best = min(best, tear); return kBounds ? max(best, solidEdge(p - f.bounds.xyz, f.bounds.w, f.edge.x)) : best;
         }
         // Only the nodes that cannot be solved.
         static float marchRest(float3 p, constant Frame& f, constant Arena& a, thread int& owner, thread float& tear) {

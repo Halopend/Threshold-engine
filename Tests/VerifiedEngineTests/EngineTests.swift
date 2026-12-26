@@ -415,6 +415,34 @@ struct EngineTests {
         }
     }
 
+    @Test("A scene cut to a solid ends at its faces, whatever the solid, and shows the room where nothing is", arguments: [0, 0.5, 1, 2, 4, 5, 6] as [Float])
+    func bounds(shape: Float) throws {
+        /// The faces of each solid, listed one by one.
+        func outside(_ p: SIMD3<Double>) -> Double {
+            let r = 1.1, phi = (1 + 5.0.squareRoot()) / 2, signs = (0..<8).map { SIMD3<Double>($0 & 1 == 0 ? 1 : -1, $0 & 2 == 0 ? 1 : -1, $0 & 4 == 0 ? 1 : -1) }
+            func faces(_ all: [SIMD3<Double>], _ height: Double) -> Double { all.flatMap { n in signs.map { simd_dot(simd_normalize(n) * $0, p) } }.max()! - height }
+            switch shape {
+            case 2: return signs.filter { $0.x * $0.y * $0.z > 0 }.map { simd_dot($0, p) / 3.0.squareRoot() }.max()! - r / 3.0.squareRoot()
+            case 4: return faces([SIMD3(1, 1, 1)], r / 3.0.squareRoot())
+            case 5: return faces([SIMD3(1, 1, 1), SIMD3(0, 1, phi * phi), SIMD3(1, phi * phi, 0), SIMD3(phi * phi, 0, 1)], 0.85065080835204 * r)
+            case 6: return faces([SIMD3(phi, 1, 0), SIMD3(1, 0, phi), SIMD3(0, phi, 1)], 0.85065080835204 * r)
+            default: let q = simd_abs(p) - r, cube = simd_length(simd_max(q, .zero)) + min(q.max(), 0); return (simd_length(p) - r) * (1 - Double(shape)) + cube * Double(shape)
+            }
+        }
+        // A ball larger than any of them, so every hit is on the cut.
+        var scene = Scene(nodes: [Node(.solid(Solid(.cube)), placement: Placement(scale: 3))]); scene.bounds = Bounds(radius: 1.1, shape: shape); scene.showsRoom = true
+        let renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!), camera = Camera(eye: SIMD3(1.5, 2.2, 4)), n = 72, view = EyeView(camera, width: n, height: n)
+        try renderer.render(scene, views: [view])
+        let records = renderer.records.contents().bindMemory(to: Record.self, capacity: n * n), picture = renderer.picture.contents().bindMemory(to: SIMD4<UInt8>.self, capacity: n * n); var hits = 0
+        for y in 0..<n { for x in 0..<n {
+            let r = records[y * n + x], ray = simd_normalize(SIMD3<Double>(view.forward + 0.5 * (view.columns[x] + view.columns[x + 1]) * view.right + 0.5 * (view.rows[y] + view.rows[y + 1]) * view.up))
+            #expect(picture[y * n + x].w == (r.owner == 0 ? 255 : 0))
+            if r.owner == 0 { hits += 1; if abs(outside(SIMD3<Double>(view.eye) + Double(r.t) * ray)) > 0.04 { Issue.record("a hit off the faces, \(r.t) \(outside(SIMD3<Double>(view.eye) + Double(r.t) * ray)) at \(x) \(y)"); return } }
+            else if (0..<40).contains(where: { outside(SIMD3<Double>(view.eye) + (3 + 0.1 * Double($0)) * ray) < -0.06 }) { Issue.record("a hole at \(x) \(y)"); return }
+        } }
+        #expect(hits > 300, "\(hits)")
+    }
+
     @Test("Built in the background: a scene is only ready once its programs are, and drawing it then compiles nothing")
     func ready() throws {
         let device = MTLCreateSystemDefaultDevice()!, renderer = try Renderer(device: device); var scene = Scene(nodes: [Node(.solid(Solid(.cube)))])
@@ -592,6 +620,7 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
             switch t.map {
             case .inversion(let c, let r): let v = p - d(c); q = d(c) + v * min(max(Double(r * r) / simd_length_squared(v), 0.05), 20)
             case .sphereFold(let i, let o): let r = simd_length(p); q = r < Double(o) ? p * pow(Double(o) / max(r, Double(i)), 2) : p
+            case .projection(let r): q = p * (Double(r) / simd_length(p))
             case .boxFold(let l, let repeats):
                 q = each(p) { x, k in
                     var x = x; let l = Double(l[k])
@@ -620,7 +649,6 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
                     // Square to the ball of this size, and at the angle of `c` to the third wall.
                     let h: Double = cos(.pi / Double(c)) / n2.z; let r: Double = Double(size) / (h * h - 1).squareRoot(); ball = (SIMD3(0, 0, r * h), r)
                 }
-            case .projection(let r): q = p * (Double(r) / simd_length(p))
                 for _ in 0..<2000 {
                     let before = q
                     for n in walls { let d = simd_dot(q, n); if d < 0 { q -= 2 * d * n } }

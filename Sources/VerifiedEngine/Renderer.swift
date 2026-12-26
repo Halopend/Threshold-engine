@@ -18,6 +18,9 @@ public struct Frame {
     var spot = SIMD4<Float>()
     /// The middle of the grid of distances, and half its width. 0 is no grid.
     var grid = SIMD4<Float>()
+    /// The solid the scene is cut to: centre and radius, 0 for none. Then its shape, its soft edge, whether that turns clear, and
+    /// whether the room shows.
+    var bounds = SIMD4<Float>(), edge = SIMD4<Float>()
 }
 
 /// What the geometry pass leaves for the look pass, one per pixel.
@@ -120,7 +123,7 @@ public final class Renderer {
 
     /// The scene with its programs, or nil while they are not built. Never compiles. Throws when they are known not to compile.
     public func ready(_ scene: Scene, options: Options = Options()) throws -> Ready? {
-        let compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked), key = Self.lookKey(scene)
+        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked), key = Self.lookKey(scene)
         let (program, look, failure) = built.withLock { ($0.programs[compiled.geometrySource], $0.looks[key], $0.failures[compiled.geometrySource] ?? $0.failures[Self.name(key)]) }
         if let failure { throw failure }
         guard let program, let look else { return nil }
@@ -130,8 +133,14 @@ public final class Renderer {
     /// The same, and builds what is missing. Other threads may draw meanwhile.
     @discardableResult
     public func prepare(_ scene: Scene, options: Options = Options()) throws -> Ready {
-        let compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked)
+        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked)
         return Ready(scene: scene, options: options, compiled: compiled, program: try program(compiled), look: try lookPipeline(scene))
+    }
+
+    /// What is cut to a solid is marched: a solved shape would need a rule of its own for every kind.
+    private static func fitting(_ options: Options, _ scene: Scene) -> Options {
+        guard scene.bounds != nil else { return options }
+        var options = options; options.strategy = .marched; options.isExact = false; return options
     }
 
     private func program(_ compiled: CompiledScene) throws -> Program {
@@ -214,10 +223,12 @@ public final class Renderer {
         shared.marched = SceneCompiler.marchedBounds(scene, strategy: options.strategy, isExact: options.isExact)
         shared.shadows = options.castsShadows ? 1 : 0; shared.hitSize = options.hitSize; shared.steps = UInt32(options.steps)
         if let p = scene.palette { shared.passes = p.gathers || surface?.readsOrbit == true ? UInt32(max(p.passes, 1)) : 0; shared.corners = p.corners > 0 ? 1 : 0; shared.unit = p.unit; if p.softShadows { shared.shadows = 0; shared.spot = SIMD4(p.spot, options.castsShadows ? 1 : 2) }
-            if let surface { shared.corners = 0; if !surface.readsShadows { shared.shadows = 0; shared.spot.w = 0 } } }
+            if let surface { if !surface.readsOpenness { shared.corners = 0 }; if !surface.readsShadows { shared.shadows = 0; shared.spot.w = 0 } } }
         if scene.palette == nil, let first = scene.nodes.first { shared.unit = first.placement.scale }
-        if let c = scene.clearing { shared.clearing = SIMD4(c.radius, min(max(c.squareness, 0), 1), max(c.fade, 1e-4), min(max(c.strength, 0), 1)) }
+        if let c = scene.clearing { shared.clearing = SIMD4(c.radius, min(max(c.squareness, 0), 6), max(c.fade, 1e-4), min(max(c.strength, 0), 1)) }
         if options.bakesShade, let p = scene.palette, let viewer = views.first?.viewer, shared.corners > 0 || shared.spot.w == 1 { shared.grid = Self.grid(around: viewer, in: SceneCompiler.marchedBounds(scene, strategy: .marched), unit: p.unit) }
+        if let b = scene.bounds { shared.bounds = SIMD4(b.centre, b.radius); shared.edge = SIMD4(b.shape, max(b.fade, 0), b.fadesOut ? 1 : 0, 0) }
+        shared.edge.w = scene.showsRoom ? 1 : 0
         for case .formula(let f) in scene.nodes.map(\.content) { shared.step = min(shared.step, f.step) }
         var frames = views.map { view in
             var frame = shared; frame.eye = SIMD4(view.eye, 0); frame.viewer = SIMD4(view.viewer, simd_distance(view.eye, view.viewer)); frame.right = SIMD4(view.right, view.span.x); frame.up = SIMD4(view.up, view.span.y); frame.forward = SIMD4(view.forward, 0)

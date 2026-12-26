@@ -797,3 +797,11 @@ Compared with the app at 768 x 768 on the development Mac. Differences are the m
 - **A surface also blooms by the glow its ray gathered,** as in the app.
 - **The app lights some Kleinian faces that point away from the light.** In *Skeleton Accordian* and *Crystal Palace* large faces are brighter there. Planes fitted through this engine's hits agree with its own normals, not with that light.
 - **A formula that jumps** says where, and rays stop there. *Clowning Around* has no holes at the app's view.
+
+### Solids, Sphere Projection, Bounding Shape (2026-12-26)
+
+Against the app at 500 x 500, with its finest hits. Mean difference of 255: *Syncope* 6.6, *Goop Again* 8.8, *Disguise* 6.8, *Spirit Ball* 0.02.
+
+- **The app's Mandelbox is drawn towards a ball in every pass** without counting how much that stretches. The surface is kept where the app has it, and the step counts the stretch.
+- **Zoomed-in scenes with a strong glow come out too bright.** In *Box* and *Pastel* everything is nearer than the distance at which glow starts, and this engine takes more, shorter steps there than the app. Not solved.
+- **Reading a formula's source every frame** cost most of the time spent on the CPU in a debug build. It is read once now.
