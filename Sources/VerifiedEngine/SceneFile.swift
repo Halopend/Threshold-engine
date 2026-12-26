@@ -129,7 +129,7 @@ public struct SceneFile: Sendable {
             }
             p.sun = turn.act(sun); p.sunStrength = (0.15 + 0.05 * softness) * (l?.sunStrength ?? 1); p.spot = position + size * turn.act(spot); p.spotWarmth = l?.spotWarmth ?? 0; p.spotSize = l?.spotSize ?? p.spotSize; p.sunLevel = l?.sunStrength ?? 1
             let intensity: Float = 0.7 + 0.5 * vibrance; p.spotStrength = bright * (intensity + (1 - intensity) * softness) * (body.spotlightBrightness ?? 1); p.shininess = 20 + 90 * (1 - softness)
-            if let bloom = on(body.bloomEffect) { p.bloom = color(bloom, SIMD3(1, 0.96, 0.88)); p.bloomStrength = bloom.strength ?? 0.2 }
+            if let bloom = on(body.bloomEffect) { p.bloom = color(bloom, SIMD3(1, 0.96, 0.88)); p.bloomStrength = bloom.strength ?? 0.2; p.bloomPassing = on(body.glowEffect)?.intensity ?? 0 }
             if let cycle = on(body.gradientCycleEffect) { p.cycling = cycle.speed ?? 0.1 }
             if let hue = on(body.hueRotationEffect) { p.hueSpeed = hue.speed ?? 0.1; p.hueAmount = hue.intensity ?? 0.5 }
             p.saturation = body.colorSchemeSaturation ?? 1.7; p.contrast = body.colorSchemeContrast ?? 1; p.gamma = body.colorSchemeGamma ?? 1; p.vibrance = vibrance
@@ -156,64 +156,19 @@ public struct SceneFile: Sendable {
                 if let file = surfaces.first(where: { $0.id == Self.simpleID }) { scene.surface = file.surface([0: body.simpleAmbientFill ?? 0.16], usesSceneColors: false) } else { lost.append("its surface effect") }
             }
         }
-        func read(_ o: Body.Warp) -> [Transform]? {
+        let steps = (body.spaceWarpOps ?? []).filter { ($0.isEnabled ?? true) && ($0.groupEnabled ?? true) }.map { o -> TransformStep in
             func v(_ a: [Float]?, _ standard: SIMD3<Float>) -> SIMD3<Float> { a.map { $0.count == 3 ? SIMD3($0[0], $0[1], $0[2]) : standard } ?? standard }
-            // For some kinds `axis` was saved long before it meant anything, and what counts is `controlAxis`.
-            let axis = v(o.axis, SIMD3(0, 1, 0)), p = Int(o.p1.rounded()), q = Int(o.p2.rounded())
-            func made(_ map: SpaceMap) -> [Transform] { [Transform(map, amount: o.strength)] }
-            // Rings that begin at R are rings that begin at 1, seen through a scale by R.
-            // The scale passes through the blend and the turn, so this holds at every amount.
-            func begun(at radius: Float, _ rings: [Transform]) -> [Transform] {
-                let start = max(radius, 0.05)
-                return start == 1 ? rings : [Transform(.scale(1 / start))] + rings + [Transform(.scale(start))]
+            // For some kinds `axis` was saved long before it meant anything, and what counts is `controlAxis`. So with some second numbers.
+            let late: [Int: SIMD3<Float>] = [2: .one, 3: .one, 5: .zero, 6: SIMD3(0, 1, 0), 10: SIMD3(1, 1, 0), 14: .one, 17: .one, 18: .zero]
+            let second: Float = switch o.type { case 6: o.kaleidoscopeRotationDegrees ?? 0; case 9: o.shellOffset ?? 0; case 10, 14: o.control2 ?? 0; default: o.p2 }
+            var step = TransformStep(kind: o.type, strength: o.strength, p1: o.p1, p2: second, p3: o.initialRadius ?? 1, axis: late[o.type].map { v(o.controlAxis, $0) } ?? v(o.axis, SIMD3(0, 1, 0)))
+            step.mobius = o.mobius.map { g in
+                var m = TransformStep.Mobius(); m.inverts = g.inverts ?? false; m.limitsStretch = g.limitsStretch ?? true; m.scale = g.scale ?? 1; m.radius = g.radius ?? 1
+                m.centre = v(g.centre, .zero); m.move = v(g.move, .zero); m.axis = v(g.rotationAxis, SIMD3(0, 1, 0)); m.degrees = g.rotationDegrees ?? 0; return m
             }
-            switch o.type {
-            case 3: return made(.boxFold(limit: max(o.p1, 0.01) * v(o.controlAxis, SIMD3(1, 1, 1)), repeats: o.p2 > 0.5))
-            case 4: let inner = max(o.p1, 0.01); return made(.sphereFold(inner: inner, outer: max(o.p2, inner + 0.01)))
-            case 5: return made(.inversion(centre: v(o.controlAxis, .zero), radius: max(o.p1, 0.05)))
-            case 6: return made(.kaleidoscope(segments: o.p1, rotation: (o.kaleidoscopeRotationDegrees ?? 0) * .pi / 180, axis: v(o.controlAxis, SIMD3(0, 1, 0))))
-            case 9: return (o.shellOffset ?? 0) == 0 ? made(.shells(spacing: o.p1)) : nil
-            case 10:
-                return begun(at: v(o.controlAxis, SIMD3(1, 1, 0)).x, made(.scaleRepeat(ratio: o.p1, phase: o.control2 ?? 0)))
-            case 11:
-                // Curved honeycombs and round solids. Flat ones and other curved tilings are not here yet.
-                guard p >= 2, q >= 2, Float(p) == o.p1, Float(q) == o.p2, 2 * (p + q) > p * q else { return nil }
-                let r = Int(axis.x.rounded()), size = axis.y > 0 ? axis.y : 1
-                guard axis.x >= 3, p >= 3, q >= 3 else { return made(.mirrors(p: p, q: q, turn: axis.z)) }
-                let a = cos(Double.pi / Double(q)) / sin(Double.pi / Double(p)), c = cos(Double.pi / Double(r))
-                if Float(r) == axis.x, c * c > 1 - a * a + 1e-6 { return made(.honeycomb(p: p, q: q, r: r, size: size, turn: axis.z)) }
-                return c * c < 1 - a * a - 1e-6 ? made(.mirrors(p: p, q: q, turn: axis.z)) : nil
-            case 12: return made(.planeFold(normal: axis, distance: o.p1))
-            case 13: return made(.mengerFold)
-            case 14:
-                let size = max(o.p1, 0.05), share = v(o.controlAxis, SIMD3(1, 1, 1))
-                func edge(_ s: Float) -> Float { s < 0.05 ? 0 : max(size * s, 0.05) }
-                return made(.tiling(cell: SIMD3(edge(share.x), edge(share.y), edge(share.z)), mirrored: (o.control2 ?? 0) > 0.5))
-            case 15: return made(.scale(o.strength))
-            case 16: return made(.offsetFold(axis))
-            case 17:
-                let outer = max(v(o.controlAxis, SIMD3(1, 1, 1)).x, 0.05)
-                return made(.mandelboxStep(limit: max(o.p1, 0.01), inner: min(max(o.p2, 0.01), 0.99 * outer), outer: outer, scale: o.strength))
-            case 23: return begun(at: o.initialRadius ?? 1, made(.spiralRepeat(ratio: o.p1, phase: o.p2, axis: axis, turn: o.strength * .pi / 180)))
-            case 30:
-                // The general Möbius step: an inversion, if it has one, and a similarity. The app's own limits.
-                guard let g = o.mobius, let s = g.scale, s != 0, s.isFinite else { return nil }
-                let centre = g.inverts == true ? v(g.centre, .zero) : .zero, turn = simd_quatf(angle: (g.rotationDegrees ?? 0) * .pi / 180, axis: simd_normalize(v(g.rotationAxis, SIMD3(0, 1, 0))))
-                let place = Transform(.similarity(scale: s, rotation: turn, move: v(g.move, .zero) - s * turn.act(centre)))
-                guard g.inverts == true else { return [place] }
-                return g.limitsStretch == true ? [Transform(.inversion(centre: centre, radius: g.radius ?? 1)), place] : nil
-            default: return nil
-            }
+            step.group = o.groupID; step.passes = o.groupIterations ?? 1; step.addsStart = (o.groupMode ?? "repeatOutput") != "repeatOutput"; return step
         }
-        // Steps in a group run together, over and over.
-        var all: [Transform] = [], left = 0; let steps = (body.spaceWarpOps ?? []).filter { ($0.isEnabled ?? true) && ($0.groupEnabled ?? true) }; var i = 0
-        while i < steps.count {
-            var j = i + 1; if let group = steps[i].groupID { while j < steps.count, steps[j].groupID == group { j += 1 } }
-            let passes = steps[i].groupID == nil ? 1 : max(steps[i].groupIterations ?? 1, 1), read = steps[i..<j].map(read)
-            if read.contains(where: { $0 == nil }) || (steps[i].groupID != nil && (steps[i].groupMode ?? "repeatOutput") != "repeatOutput") || passes * (j - i) > 96 { left += j - i }
-            else { for _ in 0..<passes { all += read.flatMap { $0! } } }
-            i = j
-        }
+        let (all, left) = TransformStep.chain(steps)
         scene.nodes[0].transforms = all + last
         if all.isEmpty, case .scale(let s)? = last.first?.map {   // only a size: part of the placement, so it can be solved
             scene.nodes[0].transforms = []; scene.nodes[0].placement.scale /= s

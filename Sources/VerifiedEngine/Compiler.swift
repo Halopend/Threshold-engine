@@ -57,6 +57,7 @@ public enum SceneCompiler {
                 case .solid(let s): shape = "solidDistance<\(s.normals.count)>(m.p, \(numbers) + \(at))"
                 case .formula(let f):
                     functions[f.function] = f.source; shape = "\(f.function)(m.p, \(numbers) + \(at))"
+                    if let tear = f.tear { tears = true; let call = "tearAt(m, \(tear)(m.p)); "; if let r = rest { rest = r + call } else { maps += call } }
                     if !f.prelude.isEmpty, !preludes.contains(f.prelude) { preludes.append(f.prelude) }
                 }
                 march += "    { int level = 0; \(rest.map { "TORN(\(v), \(maps), \($0), \(shape))" } ?? "WARPED(\(v), \(maps), \(shape))") if (e < best) { best = e; owner = \(index) | level << 24; } }\n"
@@ -88,11 +89,11 @@ public enum SceneCompiler {
                     march += "    { const int level = 0; float e = solidDistance\(faces)(p, \(v)); if (e < best) { best = e; owner = \(index) | level << 24; } }\n"; hasMarched = true
                 }
             case .formula(let f):
-                functions[f.function] = f.source; hasMarched = true
+                functions[f.function] = f.source; hasMarched = true; tears = tears || f.tear != nil
                 if !f.prelude.isEmpty, !preludes.contains(f.prelude) { preludes.append(f.prelude) }
-                march += "    { const int level = 0; FORMULA(\(f.function), \(v), \(f.isCut)) if (e < best) { best = e; owner = \(index) | level << 24; } }\n"
+                march += "    { const int level = 0; FORMULA(\(f.function), \(v), \(f.isCut)) \(f.tear.map { "tear = min(tear, \($0)(q) * w[12]); " } ?? "")if (e < best) { best = e; owner = \(index) | level << 24; } }\n"
             } }
-            if case .formula(let f) = node.content, !f.sharesRays { blocks += "    best = min(best, CONTAINER(\(v)));\n" } else { blocks += march.dropFirst(before.count) }
+            blocks += march.dropFirst(before.count)
             if !isSolved { rest += march.dropFirst(before.count) }
             next += words
         }
@@ -123,7 +124,7 @@ public enum SceneCompiler {
             float best = 1e9f; owner = -1;
         \(march)    return best;
         }
-        // The same for a block of rays: a formula that is not good for its neighbours is only its container.
+        // The same for a block of rays.
         static float marchBlocks(float3 p, constant Frame& f, constant Arena& a, bool clearing) {
             float best = 1e9f, tear = 1e9f; int owner;
         \(blocks)    return min(best, tear);

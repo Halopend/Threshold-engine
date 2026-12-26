@@ -24,6 +24,7 @@ On Vision Pro or in its simulator: open `Sources/engine-viewer/Vision/EngineVisi
 | `FormulaFile.swift` | Reads `.threshfx` files: controls, helpers, and what is refused |
 | `SceneFile.swift` | Reads the shape, its transforms and the view from the app's `.thresh` scenes |
 | `Transform.swift` | The space transforms: folds, inversions, mirrors, repeats |
+| `TransformStep.swift` | The app's list of transforms, live or from a scene, read as the engine's |
 | `Compiler.swift` | Scene → shader source for exactly its nodes, and each node's numbers, merged on the CPU |
 | `ShaderLibrary.swift` | Solved repeats and solids, shared camera and shadow rays, the geometry pass, and the separate look pass |
 | `EyeView.swift` | Where an eye is and where its pixels look: a flat camera's, or a headset's |
@@ -35,6 +36,7 @@ On Vision Pro or in its simulator: open `Sources/engine-viewer/Vision/EngineVisi
 | `Renderer.swift` | Pipelines by source, buffers, one frame |
 | `Formulas/` | The app's built-in fractals as files. Generated: run `Scripts/export_builtin_formulas.py` after changing one |
 | `Formulas/Atmospheres/` | Fog and glow, written by hand, and two of the app's own atmospheres |
+| `Formulas/Surfaces/` | Cel shading, written by hand |
 | `engine-viewer/` | A Mac window for development. Temporary and not shipped, so its text is not translated |
 | `engine-viewer/Shared/` | What the Mac and headset viewers both show: frames a second and frame time (`FrameMeter.swift`) |
 | `engine-viewer/Vision/` | The same for Vision Pro, and as temporary. The project is made from `project.yml` by `xcodegen` |

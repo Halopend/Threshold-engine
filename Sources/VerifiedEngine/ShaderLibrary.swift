@@ -195,7 +195,6 @@ enum ShaderLibrary {
     // A placed formula. Words: 3 rows of 4, scale, container, step, then its own. Well outside the
     // container the distance to that is enough, and the formula is not run. (Clear.mono) A cut
     // formula ends at its container. (Clear.inter)
-    #define CONTAINER(w) ((w)[12] * (w)[14] * (length(placed(float4(p, 1), w)) - (w)[13]))
     #define FORMULA(name, words, cut) \\
         constant float* w = words; const float3 q = placed(float4(p, 1), w); \\
         float e = length(q) - w[13]; if (e < 0.05f * w[13]) { float inner = name(q, w + 15); e = cut ? max(e, inner) : inner; } e *= w[12]; \\
@@ -801,7 +800,7 @@ enum ShaderLibrary {
     #endif
                          uint2 id [[thread_position_in_grid]]) {
     #if PASSING
-        float passing = 0, before = 0; int taken = 0; bool free = true;
+        float passing = 0, before = 0; int taken = 0;
     #endif
         const Aim look = aim(id, 1, f, edges); const float3 eye = f.eye.xyz, rd = look.rd, light = f.light.xyz; const float pixel = look.pixel;
         int owner; SolvedHit hit = solveAll(eye, rd, a, owner);
@@ -821,8 +820,8 @@ enum ShaderLibrary {
                     float tear = 1e9f, e = marchRest(eye + t * rd, f, a, who, tear);
                     if (e < f.hitSize * pixel * t * f.step) { landed = true; break; }
     #if PASSING
-                    const float touch = max(0.0008f * t + 0.0005f * f.unit, kPixels * pixel * t), counted = max(kNear - e / f.unit, 0.0f);
-                    passing += counted * min(e / touch, 1.0f); free = free && e > touch; if (free) before += counted * smoothstep(touch, 2.0f * touch, e); ++taken;
+                    const float near = 0.0008f * t + 0.0005f * f.unit, touch = max(near, kPixels * pixel * t), counted = max(kNear - e / f.unit, 0.0f);
+                    passing += counted * min(e / touch, 1.0f); before += counted * smoothstep(near, 2.0f * near, e); ++taken;
     #endif
                     t += kTears ? min(e, tear + 0.25f * pixel * t + 1e-5f) : e;   // to the tear, and just across (step_to_cut)
                 }
@@ -963,7 +962,11 @@ enum ShaderLibrary {
         c = mix(float3(dot(c, float3(0.2126f, 0.7152f, 0.0722f))), c, v[6].x); c = (c - 0.5f) * v[6].y + 0.5f;
         if (v[5].w > 1e-3f) {
             const float light = dot(c, float3(0.299f, 0.587f, 0.114f)), from = mix(0.52f, 0.22f, v[5].w);
-            c += mix(v[5].rgb, saturate(c + 0.08f), 0.35f) * smoothstep(from - 0.18f, from + 0.18f, light) * (0.18f + 1.25f * v[5].w);
+            float amount = smoothstep(from - 0.18f, from + 0.18f, light) * (0.18f + 1.25f * v[5].w);
+    #if PASSING
+            if (r.owner != kNothing) amount += smoothstep(0.04f, 0.35f, saturate(passing.x * v[8].w)) * (0.25f + 0.95f * v[5].w);
+    #endif
+            c += mix(v[5].rgb, saturate(c + 0.08f), 0.35f) * amount;
         }
         c *= 1.0f + v[6].w;
         c = mix(float3(dot(c, float3(0.299f, 0.587f, 0.114f))), c, 1.0f + (1.0f - max(c.r, max(c.g, c.b))) * v[7].x);

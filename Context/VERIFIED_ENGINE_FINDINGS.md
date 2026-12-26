@@ -787,3 +787,13 @@ Both were compared at 1024 x 1024 on the development Mac, whole scenes with shad
 - **Until now such scenes were drawn wrong without saying so.** *Dancing Math*, *Press Play* and *Reap x2*, among others, opened as whole but without their surface effect or atmosphere. A scene now lists either as missing if its file is not given.
 - **Against the app,** Metallic has the same hues in the same places in *Dancing Math* and *Press Play*. The pictures still differ a lot, 104 and 63 of 255 on average: this engine finds finer relief, and a mirror shows every bit of it. *Dancing Math* looks noisy for that reason.
 - **Not compared:** Iteration Glow, which counts steps, and the two engines do not take the same ones.
+
+### The app's other fractals and its transforms, live (2026-12-26)
+
+Compared with the app at 768 x 768 on the development Mac. Differences are the mean of all colours, of 255.
+
+- **Shapes agree** once the app marches to a fine hit (`coneMarchStrength=0`): *Forward*, *Fun Lab*, *Dancing Math*, *Menger Sponge*, *Start*. At its usual setting the app stops several pixels early, so the same scenes look smoother and fatter there.
+- **Glow on surfaces was too weak.** A ray stopped counting for good at the first place it nearly touched, which cut wide dark bands along the creases of *Flowers*. Only the steps that nearly touch are left out now, at the app's hit distance. *Flowers* went from a difference of 90 to 25, with a brightness of 192 to the app's 191, and 195 at twice the resolution.
+- **A surface also blooms by the glow its ray gathered,** as in the app.
+- **The app lights some Kleinian faces that point away from the light.** In *Skeleton Accordian* and *Crystal Palace* large faces are brighter there. Planes fitted through this engine's hits agree with its own normals, not with that light.
+- **A formula that jumps** says where, and rays stop there. *Clowning Around* has no holes at the app's view.

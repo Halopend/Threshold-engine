@@ -31,8 +31,8 @@ public struct FormulaFile: Sendable, Identifiable {
     public var designations: [String]
     /// What the file asks of the app's marcher that this engine does not do.
     public var notes: [String]
-    /// False for one that says its distance jumps.
-    public var sharesRays: Bool
+    /// Whether it says that its distance jumps at the edge of every scale step. Rays stop there.
+    let tears: Bool
     /// The function a distance comes from, in the file's own source.
     let entry: String, source: String
     /// Whether the file also says what to colour by.
@@ -54,9 +54,8 @@ public struct FormulaFile: Sendable, Identifiable {
             if !needed.contains(where: { $0.entry == helper.entry }) { needed.append(helper) }
         }
         source = (needed.map(\.source) + [text]).joined(separator: "\n")
-        notes = [("THRESHOLD_CUSTOM_RADIAL_REPEAT", "It jumps at the edge of every scale step, and asks the marcher to stop there. This engine does not, so holes are possible."),
-                 ("THRESHOLD_CUSTOM_NORMAL_GRADIENT", "It brings its own shading direction. This engine measures the direction instead.")].filter { text.contains("#define " + $0.0) }.map(\.1)
-        sharesRays = !text.contains("#define THRESHOLD_CUSTOM_RADIAL_REPEAT")
+        notes = [("THRESHOLD_CUSTOM_NORMAL_GRADIENT", "It brings its own shading direction. This engine measures the direction instead.")].filter { text.contains("#define " + $0.0) }.map(\.1)
+        tears = text.contains("#define THRESHOLD_CUSTOM_RADIAL_REPEAT")
         parameters = body.parameters(declaredIn: text); designations = EffectBody.designations(in: text)
     }
 
@@ -81,6 +80,14 @@ public struct FormulaFile: Sendable, Identifiable {
         namespace \(name)_file {
         using namespace formula_support;
         \(source)
+        \(tears ? """
+        // Its (logarithm of the scale, phase) say where the edges are, all of them balls around the middle.
+        static float \(name)_edge(float3 p) {
+            const float2 rings = THRESHOLD_CUSTOM_RADIAL_REPEAT; if (rings.x <= 0) return 1e9f;
+            const float r = length(p), o = floor(log(max(r, 1e-10f)) / rings.x - rings.y) + rings.y;
+            return max(min(r - exp(o * rings.x), exp((o + 1.0f) * rings.x) - r), 0.0f);
+        }
+        """ : "")
         }
         \(EffectBody.undefining(source))
         static float \(name)(float3 p, constant float* v) {
@@ -101,7 +108,7 @@ public struct FormulaFile: Sendable, Identifiable {
         }
         """ : "")
         """, values: [Float(iterations ?? self.iterations)] + slots + (0..<3).flatMap { [m[$0].x, m[$0].y, m[$0].z] } + [turn == nil ? 0 : 1],
-        container: container, isCut: true, step: step, sharesRays: sharesRays, prelude: Self.support, orbit: gathers ? name + "_orbit" : nil)
+        container: container, isCut: true, step: step, prelude: Self.support, orbit: gathers ? name + "_orbit" : nil, tear: tears ? "\(name)_file::\(name)_edge" : nil)
     }
 
     /// What the format promises a formula: its parameters, and the helpers every formula could call.

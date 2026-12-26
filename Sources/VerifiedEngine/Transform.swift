@@ -1,5 +1,9 @@
 import Foundation
+import Synchronization
 import simd
+
+/// What `packed` found for the mirrors of each solid {p, q}. Looking for it every frame would cost more than all else there.
+private let uprights = Mutex<[SIMD2<Int>: (kind: Int, wall: SIMD3<Double>)]>([:])
 
 /// A change of space, applied to a node's own space before its shape. The kind is structure, and its
 /// numbers are values. Each keeps the step rule proven for it, named here.
@@ -79,6 +83,10 @@ public enum SpaceMap: Sendable {
         /// signs is folding, and one is left. How many rounds of that one reach the chamber from any other, by trying
         /// them all, and whether the third axis has a mirror too. (any_route)
         func upright(_ w: [Float], _ p: Int, _ q: Int) -> (kind: Int, wall: SIMD3<Double>) {
+            if let known = uprights.withLock({ $0[SIMD2(p, q)] }) { return known }
+            let found = search(w, p, q); uprights.withLock { $0[SIMD2(p, q)] = found }; return found
+        }
+        func search(_ w: [Float], _ p: Int, _ q: Int) -> (kind: Int, wall: SIMD3<Double>) {
             let c = -Double(w[0]), s = Double(w[1]), a = Double(w[2]), b = Double(w[3]), n = SIMD3(-c, a * s, b * s)
             func inside(_ v: SIMD3<Double>) -> Bool { v.x > -1e-9 && v.y > -1e-9 && simd_dot(v, n) > -1e-9 }
             func key(_ v: SIMD3<Double>) -> SIMD3<Int> { SIMD3<Int>((v * 1e5).rounded(.toNearestOrAwayFromZero)) }

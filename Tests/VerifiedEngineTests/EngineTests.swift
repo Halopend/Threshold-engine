@@ -392,9 +392,53 @@ struct EngineTests {
             #expect(r.t.isFinite); if simd_length(SIMD3<Double>(camera.eye) + Double(r.t) * ray(i % size.0, i / size.0)) > 1.52 { Issue.record("a hit outside the container"); break }
         }
         // Where a distance jumps, the depth found depends on where the steps happen to land, shared or not.
-        let apart = zip(alone, shared).filter { $0.owner != $1.owner || (file.sharesRays && $0.owner != Record.nothing && abs($0.t - $1.t) > 0.01 * $0.t) }.count
-        #expect(file.sharesRays == (name != "Clowning Around"))
+        let apart = zip(alone, shared).filter { $0.owner != $1.owner || (!file.tears && $0.owner != Record.nothing && abs($0.t - $1.t) > 0.01 * $0.t) }.count
         #expect(Double(apart) < 0.025 * Double(hits), "\(apart) of \(hits)")
+    }
+
+    @Test("Rays stop where a formula says its distance jumps, so nothing just behind such an edge is passed")
+    func radialRepeat() throws {
+        // A ball just outside every doubling of the radius. From inside that edge only the next smaller one is seen.
+        let source = """
+        #define THRESHOLD_CUSTOM_RADIAL_REPEAT float2(0.69314718f, 0.0f)
+        float DE_Rings_Dist(float3 p, FormulaParams fp, float3x3 turn, int n) {
+            float k = exp2(floor(log2(max(length(p), 1e-6f)))); return k * (length(p / k - float3(1.05f, 0, 0)) - 0.04f);
+        }
+        """
+        let file = try FormulaFile(data: JSONSerialization.data(withJSONObject: ["threshfx": 2, "effect": ["kind": "fractal", "id": "rings", "name": "Rings", "functionStem": "Rings", "source": source]]))
+        let renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!); var formula = file.formula(container: 10)
+        for (stops, transforms) in [(true, []), (true, [Transform(.scale(1))]), (false, [])] as [(Bool, [Transform])] {
+            if !stops { formula.tear = nil }
+            try renderer.render(Scene(nodes: [Node(.formula(formula), transforms: transforms)]), camera: Camera(eye: SIMD3(0.9, 0, 0), target: SIMD3(1.05, 0, 0)), width: 33, height: 33)
+            let middle = renderer.records.contents().bindMemory(to: Record.self, capacity: 33 * 33)[16 * 33 + 16]
+            #expect((middle.owner == 0 && abs(middle.t - 0.11) < 0.005) == stops, "\(middle.t)")
+        }
+    }
+
+    @Test("Built in the background: a scene is only ready once its programs are, and drawing it then compiles nothing")
+    func ready() throws {
+        let device = MTLCreateSystemDefaultDevice()!, renderer = try Renderer(device: device); var scene = Scene(nodes: [Node(.solid(Solid(.cube)))])
+        #expect(try renderer.ready(scene) == nil); try renderer.prepare(scene); let built = renderer.geometryCompiles; #expect(built == 1)
+        let ready = try #require(try renderer.ready(scene)), command = device.makeCommandQueue()!.makeCommandBuffer()!
+        renderer.encode(ready, views: [EyeView(Camera(eye: SIMD3(0, 0, 5)), width: 32, height: 32)], to: command); command.commit(); command.waitUntilCompleted()
+        #expect(renderer.records.contents().bindMemory(to: Record.self, capacity: 1024)[16 * 32 + 16].owner == 0)
+        scene.nodes[0].transforms = [.init(.mengerFold)]; #expect(try renderer.ready(scene) == nil); #expect(renderer.geometryCompiles == built)
+        var broken = Self.formulas["Mandelbulb"]!.formula(); broken.source = "nonsense"; broken.function = "nonsense"; scene.nodes[0] = Node(.formula(broken))
+        #expect(throws: (any Error).self) { try renderer.prepare(scene) }; #expect(throws: (any Error).self) { try renderer.ready(scene) }
+    }
+
+    @Test("The app's steps that the engine has no map of its own for land where the app puts them")
+    func appSteps() throws {
+        func chain(_ s: [TransformStep]) -> [Transform] { let c = TransformStep.chain(s); #expect(c.missing == 0); return c.transforms }
+        let p = SIMD3<Double>(-0.7, 0.4, -1.3), one = SIMD3<Float>(1, 1, 1)
+        func near(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Bool { simd_distance(a, b) < 1e-5 }
+        #expect(near(moved(p, chain([.init(kind: 2, strength: 0.8, p1: 0, p2: 0, axis: SIMD3(1, 1, 0.5))])), SIMD3(-0.7 + 0.8 * 1.4, 0.4, -1.3 + 0.4 * 2.6)))
+        #expect(near(moved(p, chain([.init(kind: 20, strength: 90, p1: 0, p2: 0, axis: SIMD3(0, 2, 0))])), SIMD3(-1.3, 0.4, 0.7)))
+        #expect(near(moved(p, chain([.init(kind: 21, strength: 0.5, p1: 0, p2: 0, axis: SIMD3(2, -2, 4))])), SIMD3(0.3, -0.6, 0.7)))
+        #expect(near(moved(p, chain([.init(kind: 18, strength: 1, p1: 0, p2: 0, axis: SIMD3(0, 0, 0.4))])), moved(p, [.init(.mirrors(p: 5, q: 3, turn: 0.4))])))
+        // A group's steps run together, and a step the engine lacks is counted.
+        var group = [TransformStep(kind: 16, strength: 1, p1: 0, p2: 0, axis: -0.5 * one), .init(kind: 15, strength: 1.5, p1: 0, p2: 0, axis: one)]; for i in group.indices { group[i].group = "a"; group[i].passes = 3 }
+        #expect(chain(group).count == 6); #expect(TransformStep.chain(group + [.init(kind: 0, strength: 1, p1: 0, p2: 0, axis: one)]).missing == 1)
     }
 
     @Test("Formulas live side by side, and only a new file compiles")

@@ -150,17 +150,17 @@ public struct Formula: Sendable {
     public var isCut: Bool
     /// How much of each distance to move.
     public var step: Float
-    /// Whether its distance holds for a ray's neighbours too. If not, shared rays stop at its container.
-    public var sharesRays: Bool
     /// Source shared by every formula that names the same.
     public var prelude: String
     /// `static float3 <orbit>(float3 p, constant float* v, int passes)`: what a palette colours by. The root of the orbit's trap, the
     /// share of the passes it took, and its angle, each from 0 to 1.
     public var orbit: String?
-    public init(function: String, source: String, values: [Float], container: Float, guarantee: Guarantee = .estimated, isCut: Bool = false, step: Float = 1, sharesRays: Bool = true, prelude: String = "", orbit: String? = nil) {
-        self.orbit = orbit
+    /// `static float <tear>(float3 p)`: how far the nearest place is where its distance jumps, so that a step can stop there. (step_to_cut)
+    public var tear: String?
+    public init(function: String, source: String, values: [Float], container: Float, guarantee: Guarantee = .estimated, isCut: Bool = false, step: Float = 1, prelude: String = "", orbit: String? = nil, tear: String? = nil) {
+        self.orbit = orbit; self.tear = tear
         self.function = function; self.source = source; self.values = values; self.container = container; self.guarantee = guarantee
-        self.isCut = isCut; self.step = step; self.sharesRays = sharesRays; self.prelude = prelude
+        self.isCut = isCut; self.step = step; self.prelude = prelude
     }
 }
 
