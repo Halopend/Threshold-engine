@@ -779,3 +779,10 @@ Both were compared at 1024 x 1024 on the development Mac, whole scenes with shad
 - **Glow costs its scene what counting costs:** *Crystal Palace* 6.14 to 6.83 ms, *Blooming Blue* 6.12 to 7.24, *Flowers* 8.16 to 11.34. A block of rays has to stop earlier, and *Flowers* is close to surfaces everywhere.
 - **Against the app,** *Flowers* has a mean brightness of 165.8 to the app's 170.0. Without glow it had 105.7. Deep blues stay more saturated, because the glow is graded with the rest.
 - **Counting has to stop at a touch.** Counting down to this engine's finer hits made *Flowers* far too bright, 205.9: finer pixels take more steps along the same surface.
+
+### Surface effects as files (2026-12-26)
+
+- **The app's five files compile as they are:** Metallic, Night Windows, Simple, Stained Facets and Tide Atlas. *Simple* was worked out again on the CPU for a turned and resized ball, and matches to 3 of 255.
+- **Until now such scenes were drawn wrong without saying so.** *Dancing Math*, *Press Play* and *Reap x2*, among others, opened as whole but without their surface effect or atmosphere. A scene now lists either as missing if its file is not given.
+- **Against the app,** Metallic has the same hues in the same places in *Dancing Math* and *Press Play*. The pictures still differ a lot, 104 and 63 of 255 on average: this engine finds finer relief, and a mirror shows every bit of it. *Dancing Math* looks noisy for that reason.
+- **Not compared:** Iteration Glow, which counts steps, and the two engines do not take the same ones.

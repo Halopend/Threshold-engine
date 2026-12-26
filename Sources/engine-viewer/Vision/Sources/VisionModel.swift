@@ -54,7 +54,8 @@ final class VisionModel {
         let kleinian = try? FormulaFile(contentsOf: root.appending(path: "Formulas/Kleinian.threshfx"))
         let formulas = SceneFile.formulas((files("Formulas", "threshfx") + files("Examples/Formulas/DE", "threshfx")).compactMap { try? FormulaFile(contentsOf: $0, helpers: kleinian.map { [$0] } ?? []) })
         let atmospheres = files("Formulas/Atmospheres", "threshfx").compactMap { try? AtmosphereFile(contentsOf: $0) }
-        scenes = ["Examples/Scenes", "Examples/Mixed", "Examples/Music Presets", "Scenes"].flatMap { files($0, "thresh") }.compactMap { try? SceneFile(data: Data(contentsOf: $0), formulas: formulas, atmospheres: atmospheres) }
+        let surfaces = files("Examples/Formulas/Surface", "threshfx").compactMap { try? SurfaceFile(contentsOf: $0) }
+        scenes = ["Examples/Scenes", "Examples/Mixed", "Examples/Music Presets", "Scenes"].flatMap { files($0, "thresh") }.compactMap { try? SceneFile(data: Data(contentsOf: $0), formulas: formulas, atmospheres: atmospheres, surfaces: surfaces) }
             .filter { $0.missing.isEmpty }.sorted { $0.name < $1.name }
         // `--scene name` starts there.
         let asked = CommandLine.arguments.firstIndex(of: "--scene").flatMap { CommandLine.arguments.dropFirst($0 + 1).first }

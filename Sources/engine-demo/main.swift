@@ -80,13 +80,14 @@ if CommandLine.arguments.dropFirst().first == "scenes", let folder = CommandLine
     let kleinian = try FormulaFile(contentsOf: engine.appending(path: "Formulas/Kleinian.threshfx")), side = 1024
     let formulas = SceneFile.formulas(try formulaFiles().map { try FormulaFile(contentsOf: $0, helpers: [kleinian]) })
     let atmospheres = try contents("Formulas/Atmospheres", ofApp: false).filter { $0.pathExtension == "threshfx" }.map { try AtmosphereFile(contentsOf: $0) }
+    let surfaces = contents("Threshold/Examples/Formulas/Surface").compactMap { try? SurfaceFile(contentsOf: $0) }
     let only = CommandLine.arguments.dropFirst(3).first
     try FileManager.default.createDirectory(atPath: folder + "/engine", withIntermediateDirectories: true)
     print("Scene: GPU ms at \(side) x \(side) without shadows, every ray alone / rays shared, then the same with shadows")
     for url in (["Scenes", "Mixed", "Music Presets"].flatMap({ contents("Threshold/Examples/\($0)") }) + contents("SampleScenes/PORT")).filter({ $0.pathExtension.hasPrefix("thresh") }).sorted(by: { $0.path < $1.path }) {
         if let only, !url.lastPathComponent.localizedCaseInsensitiveContains(only) { continue }
         var file: SceneFile
-        do { file = try SceneFile(data: Data(contentsOf: url), formulas: formulas, atmospheres: atmospheres) } catch { print("\(url.lastPathComponent): \(error.localizedDescription)"); continue }
+        do { file = try SceneFile(data: Data(contentsOf: url), formulas: formulas, atmospheres: atmospheres, surfaces: surfaces) } catch { print("\(url.lastPathComponent): \(error.localizedDescription)"); continue }
         if let s = ProcessInfo.processInfo.environment["STEP"].flatMap(Float.init), case .formula(var f) = file.scene.nodes[0].content { f.step = s; file.scene.nodes[0].content = .formula(f) }
         // `PINNED=1`: the moving colours where the app's benchmark pictures hold them.
         if ProcessInfo.processInfo.environment["PINNED"] != nil, var p = file.scene.palette { p.offset = 0.25; p.cycling = 0; p.hueSpeed = 1 / (2 * .pi); file.scene.palette = p; file.scene.time = 1 }

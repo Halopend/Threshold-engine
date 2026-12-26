@@ -115,7 +115,8 @@ final class ViewerModel {
 
     private let cubeID = Node(.cubeRepeat(CubeRepeat(levels: 0)))
     private let sliceID = Node(.cubeRepeat(CubeRepeat(levels: 0)))
-    private var atmospheres: [AtmosphereFile] = []
+    @ObservationIgnored private var atmospheres: [AtmosphereFile] = []
+    @ObservationIgnored private var surfaces: [SurfaceFile] = []
     private let boxID = Node(.formula(.mandelbox()))
     private let formulaID = Node(.formula(.mandelbox()))
 
@@ -125,6 +126,7 @@ final class ViewerModel {
         let engine = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent(), app = engine.deletingLastPathComponent()
         func contents(_ folder: URL) -> [URL] { (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] }
         atmospheres = contents(engine.appending(path: "Formulas/Atmospheres")).compactMap { try? AtmosphereFile(contentsOf: $0) }
+        surfaces = contents(app.appending(path: "Threshold/Examples/Formulas/Surface")).compactMap { try? SurfaceFile(contentsOf: $0) }
         for folder in [engine.appending(path: "Formulas"), app.appending(path: "Threshold/Examples/Formulas/DE")] {
             // Kleinian first: another file calls it.
             for url in contents(folder).filter({ $0.pathExtension == "threshfx" }).sorted(by: { ($0.lastPathComponent != "Kleinian.threshfx" ? 1 : 0, $0.path) < ($1.lastPathComponent != "Kleinian.threshfx" ? 1 : 0, $1.path) }) { open(url) }
@@ -140,7 +142,7 @@ final class ViewerModel {
         useDefaults()
         if CommandLine.arguments.contains("--pulse") { pulseEvery(&sceneLooks, sceneLevels) }
     }
-    private func read(_ url: URL) throws -> SceneFile { try SceneFile(data: Data(contentsOf: url), formulas: SceneFile.formulas(files), atmospheres: atmospheres) }
+    private func read(_ url: URL) throws -> SceneFile { try SceneFile(data: Data(contentsOf: url), formulas: SceneFile.formulas(files), atmospheres: atmospheres, surfaces: surfaces) }
     func openScene(_ url: URL) {
         do {
             let file = try read(url)

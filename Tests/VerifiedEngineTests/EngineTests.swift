@@ -460,7 +460,32 @@ struct EngineTests {
         scene.clearing!.radius = 1; let compiles = renderer.geometryCompiles; _ = try draw(scene); #expect(renderer.geometryCompiles == compiles)
     }
 
-    static let atmospheres: [AtmosphereFile] = ["Fog", "Glow"].map { try! AtmosphereFile(contentsOf: engine.appending(path: "Formulas/Atmospheres/\($0).threshfx")) }
+    static let surfaces: [SurfaceFile] = ((try? FileManager.default.contentsOfDirectory(at: app.appending(path: "Threshold/Examples/Formulas/Surface"), includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "threshfx" }.map { try! SurfaceFile(contentsOf: $0) }
+
+    @Test("A surface file sees the point in the shape's own space, its colour is the app's, and all of the app's compile", .enabled(if: hasApp))
+    func surfaceFiles() throws {
+        let renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!), turn = simd_quatf(angle: 0.9, axis: simd_normalize(SIMD3(0.3, 1, -0.4))), simple = try #require(Self.surfaces.first { $0.id == SceneFile.simpleID })
+        var scene = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)), placement: Placement(scale: 2, rotation: turn))]); var palette = Palette(); palette.stops = [SIMD4(1, 0, 0, 0)]; palette.unit = 2; scene.palette = palette
+        func middle() throws -> SIMD3<Double> {
+            try renderer.render(scene, camera: Camera(eye: SIMD3(0, 0, 8)), width: 65, height: 65); let c = renderer.picture.contents().assumingMemoryBound(to: SIMD4<UInt8>.self)[32 * 65 + 32]
+            return SIMD3(Double(c.x), Double(c.y), Double(c.z)) / 255
+        }
+        let plain = try middle(), compiles = renderer.geometryCompiles
+        for own in [true, false] {
+            scene.surface = simple.surface([0: 0.3], usesSceneColors: own); let q = SIMD3<Double>(turn.inverse.act(SIMD3(0, 0, 1))), light = simd_normalize(SIMD3<Double>(-0.5, 0.8, 0.7)), lit = 0.3 + 0.7 * max(simd_dot(q, light), 0), got = try middle()
+            for k in 0..<3 {
+                let color = own ? (k == 0 ? 1.0 : 0) : 0.53 + 0.38 * cos(2 * .pi * (0.57 + 0.22 * q.y + [0, 0.33, 0.67][k])), linear = max(min((color * lit).squareRoot(), 1), 1e-4)
+                #expect(abs(got[k] - (linear <= 0.0031308 ? 12.92 * linear : 1.055 * pow(linear, 1 / 2.4) - 0.055)) < 0.012, "\(own) \(k)")
+            }
+        }
+        #expect(Self.surfaces.count == 5); for file in Self.surfaces { scene.surface = file.surface(); scene.atmospheres = [Self.atmospheres[0].atmosphere([0: 0])]; #expect(try middle() != plain, "\(file.name)") }
+        #expect(renderer.geometryCompiles == compiles, "the shape is not compiled again")
+        #expect(try Self.surfaces.filter { $0.surface().readsShadows }.map(\.id) == ["threshold.surface.metallic"])
+        let loop = "{\"threshfx\": 2, \"effect\": {\"kind\": \"surface\", \"id\": \"t\", \"name\": \"T\", \"entry\": \"Surface_T\", \"source\": \"float3 Surface_T(SurfaceInput input, FormulaParams fp) { return input.orbitPoint; }\"}}"
+        #expect(throws: FormulaFile.Problem.self) { try SurfaceFile(data: Data(loop.utf8)) }
+    }
+
+    static let atmospheres: [AtmosphereFile] = ["Fog", "Glow", "Iteration Glow", "Depth Tint"].map { try! AtmosphereFile(contentsOf: engine.appending(path: "Formulas/Atmospheres/\($0).threshfx")) }
 
     /// One of the app's own shape: two in a row, a value of its own, and nothing it may not do.
     @Test("Atmospheres stack in order, cost the shape no compile, and only a glow makes rays count what they pass")
@@ -495,7 +520,7 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
     /// The numbers are what the app's own code packs for the same files.
     @Test("Scenes open where the app opens them, and say what is not drawn", .enabled(if: hasApp))
     func scenes() throws {
-        func open(_ name: String) throws -> SceneFile { try SceneFile(data: Data(contentsOf: Self.app.appending(path: "Threshold/Examples/Scenes/\(name).thresh")), formulas: SceneFile.formulas(Self.formulas.values.filter { $0.name != "Menger Sponge" }), atmospheres: Self.atmospheres) }
+        func open(_ name: String) throws -> SceneFile { try SceneFile(data: Data(contentsOf: Self.app.appending(path: "Threshold/Examples/Scenes/\(name).thresh")), formulas: SceneFile.formulas(Self.formulas.values.filter { $0.name != "Menger Sponge" }), atmospheres: Self.atmospheres, surfaces: Self.surfaces) }
         let palace = try open("Crystal Palace"), node = palace.scene.nodes[0], turn = simd_float3x3(node.placement.rotation) * node.placement.scale
         #expect(simd_distance(turn.columns.2, -SIMD3(1.6304601, -0.04794254, -0.16536044)) < 1e-4 && simd_distance(turn.columns.0, SIMD3(-0.1080629, 0.9409125, -1.3383008)) < 1e-4)
         let p = try #require(palace.scene.palette); #expect(p.mapping == .iterations && p.stops.count == 5 && abs(p.repeats - 0.4702508) < 1e-6 && p.passes == 8 && p.unit == node.placement.scale && palace.scene.atmospheres.map { $0.values[0] > 0 } == [true, true])

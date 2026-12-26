@@ -571,6 +571,15 @@ While nothing that geometry depends on changes, steps 2 to 5 are skipped and the
 - **A scene from the app** has a palette and is coloured the app's way: gradient, sun and spotlight, soft shadows, dark corners, bloom, moving hues and grade. Settings that an older file leaves out take the app's defaults.
 - **The app's soft shadow is a look, not a law:** three distances for each light.
 
+### Surfaces
+
+A **surface effect** is a `.threshfx` file that says what a surface looks like where a ray lands: `float3 Surface_X(SurfaceInput, FormulaParams)`, as in the app. `Scene.surface` takes the place of the palette's own shading and may use the palette's colours. There is one or none.
+
+- **Everything it is told is in the first shape's own space,** also when the shape is turned or resized. The normal has a length of 1.
+- **Shadows cost only the files that ask for them,** with `// @shadows`. No file pays for dark corners, which it cannot ask for.
+- **`orbitPoint` is refused:** where the formula's loop ended is not kept for each pixel. `trap` is.
+- Another file compiles the look, never the shape.
+
 ### Atmospheres
 
 What lies between the eye and a surface is an **atmosphere**: a `.threshfx` file with one function, which takes the colour so far and gives the next. A surface effect says what a surface looks like where a ray lands. An atmosphere says what happens on the way.
@@ -597,7 +606,7 @@ Each loop has a cap: 512 turns for a cube repeat's walk, 400 pieces through fold
 2. **Combining.** Only union. Intersect and Subtract have laws and no code, and nodes cannot be nested.
 3. **Transforms.** Twist, Bend, Ripple, Vortex, Möbius with an unlimited inversion, Shells with an offset, Ring Wrap and Helical Repeat are not there.
 4. **The app's scenes.** 43 of the 68 bundled scenes opened whole when last counted, before plain solids could be read. The largest group left out is the Mandelbox, 18 scenes.
-5. **The look.** No vignette, neon schemes or surface effects, and lights do not follow music.
+5. **The look.** No vignette or neon schemes, and lights do not follow music.
 6. **Foveation.** `EyeView.foveated` casts fewer rays away from the gaze, on top of the display's own spacing. The app's Peripheral Detail also thinned its rays there, and was removed because shapes changed at the edge of vision. Expect the same here, until it is filtered or taken out.
 7. **Viewer code in the engine.** `FrameMeter`, which counts frames a second, is only used by the viewers and belongs with them.
 

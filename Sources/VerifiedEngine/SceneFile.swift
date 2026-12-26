@@ -33,7 +33,7 @@ public struct SceneFile: Sendable {
         var changed = scene; changed.nodes[0].content = .formula(f); return changed
     }
 
-    public static let fogID = "threshold.atmosphere.fog", glowID = "threshold.atmosphere.glow"
+    public static let fogID = "threshold.atmosphere.fog", glowID = "threshold.atmosphere.glow", simpleID = "threshold.surface.simple"
 
     /// The names the app gives its own fractals. Those a scene brings along go by their file's name.
     public static func formulas(_ files: [FormulaFile]) -> [String: FormulaFile] {
@@ -42,8 +42,8 @@ public struct SceneFile: Sendable {
     }
 
     /// - Parameter formulas: by the name the app gives each fractal, such as `kleinian`.
-    /// - Parameter atmospheres: those a scene may ask for, by their files' IDs.
-    public init(data: Data, formulas: [String: FormulaFile], atmospheres: [AtmosphereFile] = []) throws {
+    /// - Parameter atmospheres, surfaces: those a scene may ask for, by their files' IDs.
+    public init(data: Data, formulas: [String: FormulaFile], atmospheres: [AtmosphereFile] = [], surfaces: [SurfaceFile] = []) throws {
         struct Bubble { var on = false, radius: Float = 1.8, shape: Float = 0, fades = true, fade: Float = 0.1, strength: Float = 0.5 }
         struct Body: Decodable {
             struct Warp: Decodable {
@@ -64,7 +64,9 @@ public struct SceneFile: Sendable {
             struct Gradient: Decodable { var stops: [Stop]?, mappingMode: Int?, repeatCount: Float?, offset: Float?, smoothing: Float? }
             struct Colours: Decodable { var gradient: Gradient? }
             struct Effect: Decodable { var enabled: Bool?, intensity: Float?, strength: Float?, speed: Float?, mirrorLoop: Bool?, colorRed: Float?, colorGreen: Float?, colorBlue: Float? }
-            struct Lights: Decodable { var spotAzimuth: Float?, spotElevation: Float?, spotWarmth: Float?, sunAzimuth: Float?, sunElevation: Float?, sunStrength: Float? }
+            struct Effects: Decodable { struct File: Decodable { var id: String? }; var effect: File?, atmosphere: File?, parameterValues: [Float]?, atmosphereValues: [Float]?, useSceneColors: Bool? }
+            var surfaceEffect: Effects?, simpleAmbientFill: Float?
+            struct Lights: Decodable { var spotSize: Float?, spotAzimuth: Float?, spotElevation: Float?, spotWarmth: Float?, sunAzimuth: Float?, sunElevation: Float?, sunStrength: Float? }
             var gradientState: Colours?, colorMix: Float?, colorIterations: Float?, fogEffect: Effect?, glowEffect: Effect?, bloomEffect: Effect?, gradientCycleEffect: Effect?, hueRotationEffect: Effect?
             var lights: Lights?, lightingMode: String?, lightingSoftness: Float?, spotlightBrightness: Float?, aoStrength: Float?, tonemapStrength: Float?
             var colorSchemeSaturation: Float?, colorSchemeContrast: Float?, colorSchemeGamma: Float?, colorSchemeVibrance: Float?, colorSchemeShadows: Float?, colorSchemeHighlights: Float?, colorSchemeCurve: Float?
@@ -125,7 +127,7 @@ public struct SceneFile: Sendable {
             case "animated": spot = SIMD3(-0.78 + 3 * sin(2.14 * 15.03), 0.05 + 2.5 * sin(0.942 * 15.03 + 1.3), 0.05 + 3.5 * cos(3.594 * 15.03)); bright = 0.9
             default: if let a = l?.spotAzimuth, let e = l?.spotElevation, a != 45 || e != 27.938 { spot = direction(a, e) * simd_length(spot) }
             }
-            p.sun = turn.act(sun); p.sunStrength = (0.15 + 0.05 * softness) * (l?.sunStrength ?? 1); p.spot = position + size * turn.act(spot); p.spotWarmth = l?.spotWarmth ?? 0
+            p.sun = turn.act(sun); p.sunStrength = (0.15 + 0.05 * softness) * (l?.sunStrength ?? 1); p.spot = position + size * turn.act(spot); p.spotWarmth = l?.spotWarmth ?? 0; p.spotSize = l?.spotSize ?? p.spotSize; p.sunLevel = l?.sunStrength ?? 1
             let intensity: Float = 0.7 + 0.5 * vibrance; p.spotStrength = bright * (intensity + (1 - intensity) * softness) * (body.spotlightBrightness ?? 1); p.shininess = 20 + 90 * (1 - softness)
             if let bloom = on(body.bloomEffect) { p.bloom = color(bloom, SIMD3(1, 0.96, 0.88)); p.bloomStrength = bloom.strength ?? 0.2 }
             if let cycle = on(body.gradientCycleEffect) { p.cycling = cycle.speed ?? 0.1 }
@@ -136,6 +138,7 @@ public struct SceneFile: Sendable {
         }
         // The app's own settings for fog and glow are files here, in the order the app applies them.
         var between: [Atmosphere] = []
+        func numbered(_ v: [Float]?) -> [Int: Float] { Dictionary(uniqueKeysWithValues: (v ?? []).enumerated().map { ($0.offset, $0.element) }) }
         func add(_ id: String, _ effect: Body.Effect, _ amount: Float, _ usual: SIMD3<Float>) {
             guard let file = atmospheres.first(where: { $0.id == id }) else { lost.append(id == Self.fogID ? "Fog" : "Glow"); return }
             between.append(file.atmosphere([0: amount, 1: effect.colorRed ?? usual.x, 2: effect.colorGreen ?? usual.y, 3: effect.colorBlue ?? usual.z]))
@@ -143,7 +146,15 @@ public struct SceneFile: Sendable {
         if scene.palette != nil {
             if let fog = body.fogEffect, fog.enabled ?? true { add(Self.fogID, fog, (fog.intensity ?? 0.32) * min(max(size, 1e-4), 1), SIMD3(0.01, 0.015, 0.02)) }
             if let glow = body.glowEffect, glow.enabled == true, let amount = glow.intensity, amount > 0 { add(Self.glowID, glow, amount, SIMD3(0.95, 0.97, 1)) }
+            if let id = body.surfaceEffect?.atmosphere?.id {   // the app's one atmosphere, after its fog and glow
+                if let file = atmospheres.first(where: { $0.id == id }) { between.append(file.atmosphere(numbered(body.surfaceEffect?.atmosphereValues))) } else { lost.append("its atmosphere") }
+            }
             scene.atmospheres = between
+            if let id = body.surfaceEffect?.effect?.id {
+                if let file = surfaces.first(where: { $0.id == id }) { scene.surface = file.surface(numbered(body.surfaceEffect?.parameterValues), usesSceneColors: body.surfaceEffect?.useSceneColors ?? true) } else { lost.append("its surface effect") }
+            } else if body.surfaceEffect == nil, body.lightingMode == "simple" {   // from before surface effects were files
+                if let file = surfaces.first(where: { $0.id == Self.simpleID }) { scene.surface = file.surface([0: body.simpleAmbientFill ?? 0.16], usesSceneColors: false) } else { lost.append("its surface effect") }
+            }
         }
         func read(_ o: Body.Warp) -> [Transform]? {
             func v(_ a: [Float]?, _ standard: SIMD3<Float>) -> SIMD3<Float> { a.map { $0.count == 3 ? SIMD3($0[0], $0[1], $0[2]) : standard } ?? standard }

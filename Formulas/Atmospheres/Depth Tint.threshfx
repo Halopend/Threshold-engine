@@ -1,0 +1,12 @@
+{
+  "effect": {
+    "category": "Atmospheres",
+    "description": "Shifts near surfaces towards one colour and far ones towards another.",
+    "entry": "Atmosphere_DepthTint",
+    "id": "threshold.atmosphere.depthTint",
+    "kind": "atmosphere",
+    "name": "Depth Tint",
+    "source": "// @group \"Hues\" pad x=0 y=1\n// @param 0 \"Near Hue\" default=0.08 min=0 max=1 step=0.005\n// @param 1 \"Far Hue\" default=0.6 min=0 max=1 step=0.005\n// @param 2 \"Depth\" default=4 min=0.2 max=20 step=0.05\n// @param 3 \"Amount\" default=0.35 min=0 max=1 step=0.01\nfloat3 depthTintHue(float h) {\n    return saturate(abs(fmod(h * 6.0f + float3(0.0f, 4.0f, 2.0f), 6.0f) - 3.0f) - 1.0f);\n}\nfloat3 Atmosphere_DepthTint(AtmosphereInput input, FormulaParams fp) {\n    if (!input.hit) return input.color;\n    float t = saturate(input.distance / max(fp.params[2], 0.001f));\n    float3 tint = mix(depthTintHue(fp.params[0]), depthTintHue(fp.params[1]), t);\n    float luma = dot(input.color, float3(0.2126f, 0.7152f, 0.0722f));\n    return mix(input.color, tint * luma * 1.6f, fp.params[3]);\n}"
+  },
+  "threshfx": 2
+}

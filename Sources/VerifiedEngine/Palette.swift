@@ -22,6 +22,8 @@ public struct Palette: Sendable, Equatable {
     public var sun = SIMD3<Float>(0.3235, 0.0924, 0.2773), sunStrength: Float = 0.2
     /// Where the spotlight is, in the scene.
     public var spot = SIMD3<Float>(2, 1.5, 2), spotStrength: Float = 1, spotWarmth: Float = 0
+    /// Only for a surface effect: how large the spotlight looks in a mirror, from 0 to 1, and how strong the sun is, 1 being usual.
+    public var spotSize: Float = 0.35, sunLevel: Float = 1
     public var shininess: Float = 20
     /// How dark corners are where only ambient light reaches. 0 leaves them out, and saves five distances a pixel.
     public var corners: Float = 1

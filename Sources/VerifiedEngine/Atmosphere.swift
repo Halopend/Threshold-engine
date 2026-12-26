@@ -24,14 +24,7 @@ public struct AtmosphereFile: Sendable, Identifiable {
         id = body.id; name = body.name; author = body.author; parameters = body.parameters(declaredIn: text)
         var values = [Float](repeating: 0, count: 16); for p in parameters { values[p.index] = p.initial }
         let function = "atmosphere_" + EffectBody.hash(entry + text)
-        made = Atmosphere(function: function, source: """
-        namespace \(function)_file {
-        using namespace formula_support;
-        \(text)
-        }
-        \(EffectBody.undefining(text))
-        static float3 \(function)(formula_support::AtmosphereInput input, formula_support::FormulaParams fp) { return \(function)_file::\(entry)(input, fp); }
-        """, values: values, readsPassing: text.contains(/\.\s*(glow|steps)\b/))
+        made = Atmosphere(function: function, source: EffectBody.wrapped(text, function: function, entry: entry, input: "AtmosphereInput"), values: values, readsPassing: text.contains(/\.\s*(glow|steps)\b/))
     }
     public init(contentsOf url: URL) throws { try self.init(data: Data(contentsOf: url)) }
 
@@ -43,29 +36,58 @@ public struct AtmosphereFile: Sendable, Identifiable {
 }
 
 extension ShaderLibrary {
-    /// What the format promises an atmosphere. Positions and directions are in the first shape's own space. The app's fog is not
-    /// a setting here but a file like any other, so its colour and amount are always 0.
-    private static let atmosphereInput = """
-    namespace formula_support { struct AtmosphereInput { float3 color, rayOrigin, rayDirection; float distance; bool hit; float glow, time; float3 fogColor; float fogIntensity, steps; }; }
+    /// What the format promises an atmosphere and a surface. Positions and directions are in the first shape's own space. The app's
+    /// fog is not a setting here but a file like any other, so its colour and amount are always 0.
+    private static let inputs = """
+    namespace formula_support {
+    struct AtmosphereInput { float3 color, rayOrigin, rayDirection; float distance; bool hit; float glow, time; float3 fogColor; float fogIntensity, steps; };
+    struct PrecomputedLighting { float3 spotLightPosition; float lightIntensity, spotSize, spotWarmth, sunStrength; float3 sunDir; float sunDiffuseScale, specPower; float2 surfaceLighting; };
+    struct SurfaceInput {
+        float3 position, normal, viewDirection, baseColor; PrecomputedLighting lighting; float time; bool useSceneColors; float3 spotDirection; float spotAttenuation, spotShadow, sunShadow;
+        float3 sunDirection; float trap, colorMix; float3 cameraRight, cameraUp, cameraBack;
+    };
+    }
     """
 
-    /// The look pass for these atmospheres. `air` holds the way into the first shape's space, the time and the inverse of the
-    /// shape's size, then 16 numbers for each. `passing` is what the geometry pass counted on the way.
-    static func look(_ all: [Atmosphere]) -> String {
-        guard !all.isEmpty else { return look.replacing("AIR_FUNCTIONS", with: "") }
-        var sources: [String] = []; for a in all where !sources.contains(a.source) { sources.append(a.source) }
-        return "#define AIR 1\n#define PASSING \(all.contains(where: \.readsPassing) ? 1 : 0)\n" + look.replacing("AIR_FUNCTIONS", with: """
+    /// The look pass for a surface and these atmospheres. `air` holds the way into the first shape's space, the time and the
+    /// inverse of the shape's size, then the surface's own numbers if there is one, then 16 for each atmosphere. `passing` is
+    /// what the geometry pass counted on the way.
+    static func look(_ surface: Surface?, _ all: [Atmosphere]) -> String {
+        guard surface != nil || !all.isEmpty else { return look.replacing("AIR_FUNCTIONS", with: "") }
+        var sources: [String] = surface.map { [$0.source] } ?? []; for a in all where !sources.contains(a.source) { sources.append(a.source) }
+        let first = surface == nil ? 4 : 4 + surfaceRows
+        return "#define AIR 1\n#define SURFACE \(surface == nil ? 0 : 1)\n#define PASSING \(all.contains(where: \.readsPassing) ? 1 : 0)\n" + look.replacing("AIR_FUNCTIONS", with: """
         \(FormulaFile.support)
-        \(atmosphereInput)
+        \(inputs)
         \(sources.joined(separator: "\n"))
+        static float3 inShape(constant float4* air, float4 x) { return float3(dot(air[0], x), dot(air[1], x), dot(air[2], x)); }
+        static formula_support::FormulaParams given(constant float4* v) {
+            formula_support::FormulaParams fp; for (int i = 0; i < 16; ++i) fp.params[i] = v[i / 4][i % 4];
+            fp.rotMatrix1 = fp.rotMatrix2 = float3x3(1.0f); fp.rotationFlags = 0; return fp;
+        }
         static float3 throughAir(float3 c, Record r, float3 rd, float2 passing, constant Frame& f, constant float4* air) {
-            formula_support::AtmosphereInput x; formula_support::FormulaParams fp; const float4 eye = float4(f.eye.xyz, 1), way = float4(rd, 0);
-            fp.rotMatrix1 = fp.rotMatrix2 = float3x3(1.0f); fp.rotationFlags = 0;
-            x.color = c; x.rayOrigin = float3(dot(air[0], eye), dot(air[1], eye), dot(air[2], eye)); x.rayDirection = normalize(float3(dot(air[0], way), dot(air[1], way), dot(air[2], way)));
+            formula_support::AtmosphereInput x;
+            x.color = c; x.rayOrigin = inShape(air, float4(f.eye.xyz, 1)); x.rayDirection = normalize(inShape(air, float4(rd, 0)));
             x.hit = r.owner != kNothing; x.distance = x.hit ? r.t * air[3].y : 1000.0f; x.time = air[3].x; x.glow = passing.x; x.steps = passing.y; x.fogColor = 0; x.fogIntensity = 0;
-        \(all.enumerated().map { k, a in "    for (int i = 0; i < 16; ++i) fp.params[i] = air[\(4 + 4 * k) + i / 4][i % 4];\n    x.color = max(\(a.function)(x, fp), 0.0f);" }.joined(separator: "\n"))
+        \(all.enumerated().map { k, a in "    x.color = max(\(a.function)(x, given(air + \(first + 4 * k))), 0.0f);" }.joined(separator: "\n"))
             return x.color;
         }
+        \(surface.map { surface in """
+        // `v` is the palette, as in `painted`, and `own` its colour here.
+        static float3 surfaced(float3 own, float3 p, float3 n, float3 rd, Paint paint, constant Frame& f, constant float4* v, constant float4* air) {
+            formula_support::SurfaceInput x; constant float4* s = air + 8;
+            x.position = inShape(air, float4(p, 1)); x.normal = normalize(inShape(air, float4(n, 0))); x.viewDirection = -normalize(inShape(air, float4(rd, 0)));
+            x.baseColor = own; x.time = air[3].x; x.useSceneColors = s[0].x > 0;
+            const float3 spot = inShape(air, float4(v[3].xyz, 1)), to = spot - x.position; const float far = max(length(to), 1e-6f);
+            x.lighting = { spot, v[3].w, s[0].y, v[4].x, s[0].z, inShape(air, float4(v[2].xyz, 0)) / air[3].y, v[2].w, v[4].y, float2(0) };
+            x.spotDirection = to / far; x.spotAttenuation = far * sqrt(far); x.spotShadow = \(surface.readsShadows ? "float(paint.shade.y)" : "1.0f"); x.sunShadow = \(surface.readsShadows ? "float(paint.shade.x)" : "1.0f");
+            x.sunDirection = s[0].w > 0 ? s[1].xyz : x.lighting.sunDir; x.trap = float(paint.orbit.x) * float(paint.orbit.x); x.colorMix = v[1].z;
+            x.cameraRight = normalize(inShape(air, float4(f.right.xyz, 0))); x.cameraUp = normalize(inShape(air, float4(f.up.xyz, 0))); x.cameraBack = -normalize(inShape(air, float4(f.forward.xyz, 0)));
+            return max(\(surface.function)(x, given(air + 4)), 0.0f);
+        }
+        """ } ?? "")
         """)
     }
+    /// The surface's 16 numbers, then what else it is told.
+    static let surfaceRows = 6
 }

@@ -188,7 +188,7 @@ extension EffectBody {
 
     /// Its source and the name of its function, once both are safe to compile.
     func code() throws -> (String, String) {
-        let prefix = kind == "atmosphere" ? "Atmosphere_" : "DE_"
+        let prefix = ["atmosphere": "Atmosphere_", "surface": "Surface_"][kind ?? ""] ?? "DE_"
         guard let text = source ?? metalSource, let entry = entry ?? functionStem.map({ prefix + $0 }) else { throw FormulaFile.Problem.format("it has no source.") }
         // The name goes into the program, so it has to be only a name.
         guard entry.wholeMatch(of: /[A-Za-z_][A-Za-z0-9_]*/) != nil else { throw FormulaFile.Problem.format("its function has no usable name.") }
@@ -210,6 +210,15 @@ extension EffectBody {
         var hash: UInt64 = 0xcbf29ce484222325; for byte in text.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100000001b3 }
         return String(hash, radix: 16)
     }
+    /// An effect's source in a room of its own, behind one function.
+    static func wrapped(_ text: String, function: String, entry: String, input: String) -> String { """
+        namespace \(function)_file {
+        using namespace formula_support;
+        \(text)
+        }
+        \(undefining(text))
+        static float3 \(function)(formula_support::\(input) input, formula_support::FormulaParams fp) { return \(function)_file::\(entry)(input, fp); }
+        """ }
     static func undefining(_ source: String) -> String {
         Set(source.matches(of: /(?m)^[ \t]*#[ \t]*define[ \t]+([A-Za-z_][A-Za-z0-9_]*)/).map { String($0.1) }).sorted().map { "#undef \($0)" }.joined(separator: "\n")
     }

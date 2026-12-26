@@ -249,6 +249,8 @@ public struct Scene: Sendable {
     public var clearing: Clearing?
     /// The app's way of colouring. Without one, each node has its own colour under one light.
     public var palette: Palette?
+    /// What surfaces look like, in place of the palette's own shading. nil is that shading.
+    public var surface: Surface?
     /// What lies between the eye and the surfaces, from the first applied to the last.
     public var atmospheres: [Atmosphere] = []
     var readsPassing: Bool { atmospheres.contains(where: \.readsPassing) }
