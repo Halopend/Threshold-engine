@@ -27,8 +27,9 @@ struct Layer: CompositorLayerConfiguration {
         configuration.depthFormat = .depth32Float
         configuration.colorFormat = .bgra8Unorm_srgb
         configuration.isFoveationEnabled = capabilities.supportsFoveation
-        // The most stays what the display chooses by itself, so nothing changes until the slider is moved.
-        usual = capabilities.defaultRenderQuality.rawValue
+        // The most is what the display chooses by itself, so nothing changes until the slider is moved. It has to be named:
+        // a layer without one stops the app when its quality is set.
+        usual = capabilities.defaultRenderQuality.rawValue; if configuration.isFoveationEnabled { configuration.maxRenderQuality = capabilities.defaultRenderQuality }
         configuration.layout = capabilities.supportedLayouts(options: []).contains(.layered) ? .layered : .dedicated
     }
 }
@@ -53,7 +54,6 @@ struct ControlView: View {
                 Toggle("Shadows", isOn: $model.castsShadows)
                 Toggle("Share rays", isOn: $model.sharesRays)
                 Toggle("Baked shade", isOn: $model.bakesShade)
-                Toggle("Fewer pixels", isOn: $model.fillsIn)
                 Toggle("Lock the shape", isOn: $model.locks)
                 LabeledContent("Render quality") { Slider(value: $quality, in: 0.2...1).onChange(of: quality) { Sharpness.shared.quality = quality < 1 || Sharpness.shared.quality > 0 ? Float(quality) * usual : 0 }.disabled(!model.isInside) }
                 Text(String(format: "%.0f%% of what the display chooses.", quality * 100)).font(.callout).foregroundStyle(.secondary)

@@ -28,7 +28,6 @@ On Vision Pro or in its simulator: open `Sources/engine-viewer/Vision/EngineVisi
 | `ShaderLibrary.swift` | Solved repeats and solids, shared camera and shadow rays, the geometry pass, and the separate look pass |
 | `EyeView.swift` | Where an eye is and where its pixels look: a flat camera's, or a headset's |
 | `Palette.swift` | A scene's own colours, lights, fog and grade |
-| `FillIn.swift` | Draws a quarter of the pixels, and the rest only where those do not agree |
 | `Easing.swift` | Values that glide to a new setting |
 | `Standing.swift` | How a room stands in a scene, and hands that move it |
 | `Renderer.swift` | Pipelines by source, buffers, one frame |

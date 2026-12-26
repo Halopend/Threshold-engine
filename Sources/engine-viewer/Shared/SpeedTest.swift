@@ -14,15 +14,15 @@ enum SpeedTest {
     static let goal = 1000.0 / 90
 
     /// GPU milliseconds for both eyes. nil where the scene could not be drawn.
-    struct Row: Identifiable, Sendable { let id: String; var whole: Double?, noShadows: Double?, half: Double?, noGrid: Double?, filled: Double?, problem: String? }
+    struct Row: Identifiable, Sendable { let id: String; var whole: Double?, noShadows: Double?, half: Double?, noGrid: Double?, problem: String? }
 
     static func run(_ files: [SceneFile], device: MTLDevice, row: @Sendable (Row) -> Void) {
         for name in scenes {
             guard let file = files.first(where: { $0.name == name }) else { row(Row(id: name, problem: "not found")); continue }
             do {
                 let step = try StepLength.find(file, device: device) ?? 1, renderer = try Renderer(device: device); renderer.keepsFrames = false
-                func time(shadows: Bool = true, share: Int = 1, grid: Bool = true, fills: Bool = false) throws -> Double {
-                    var times: [Double] = [], options = Renderer.Options(castsShadows: shadows); options.bakesShade = grid; options.fillsIn = fills
+                func time(shadows: Bool = true, share: Int = 1, grid: Bool = true) throws -> Double {
+                    var times: [Double] = [], options = Renderer.Options(castsShadows: shadows); options.bakesShade = grid
                     for i in 0..<20 {
                         var scene = file.scene.stepping(step); for k in scene.nodes.indices { scene.nodes[k].placement.scale *= 1 + 0.01 * sin(Float(i) * 0.7) }
                         let views = [Float(-0.032), 0.032].map { side in
@@ -33,14 +33,14 @@ enum SpeedTest {
                     }
                     return times.min()!   // whatever else the GPU was doing only adds to the others
                 }
-                row(Row(id: name, whole: try time(), noShadows: try time(shadows: false), half: try time(share: 2), noGrid: try time(grid: false), filled: try time(fills: true)))
+                row(Row(id: name, whole: try time(), noShadows: try time(shadows: false), half: try time(share: 2), noGrid: try time(grid: false)))
             } catch { row(Row(id: name, problem: error.localizedDescription)) }
         }
     }
 
     static func line(_ r: Row) -> String {
         let name = r.id.padding(toLength: 22, withPad: " ", startingAt: 0)
-        guard let whole = r.whole, let none = r.noShadows, let half = r.half, let noGrid = r.noGrid, let filled = r.filled else { return name + (r.problem ?? "") }
-        return name + String(format: "%7.1f ms   no shadows %6.1f   half size %6.1f   no grid %6.1f   fewer pixels %6.1f", whole, none, half, noGrid, filled)
+        guard let whole = r.whole, let none = r.noShadows, let half = r.half, let noGrid = r.noGrid else { return name + (r.problem ?? "") }
+        return name + String(format: "%7.1f ms   no shadows %6.1f   half size %6.1f   no grid %6.1f", whole, none, half, noGrid)
     }
 }

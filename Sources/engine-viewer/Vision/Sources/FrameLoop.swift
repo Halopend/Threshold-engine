@@ -67,7 +67,7 @@ final class FrameLoop {
         guard let frame = layer.queryNextFrame() else { return }
         frame.startUpdate(); let wanted = shared.wanted; frame.endUpdate()
         guard let timing = frame.predictTiming() else { return }
-        let quality = Sharpness.shared.quality; if quality > 0, quality != asked { layer.renderQuality = .init(quality); asked = quality }
+        let quality = Sharpness.shared.quality; if quality > 0, quality != asked, layer.configuration.isFoveationEnabled { layer.renderQuality = .init(min(quality, layer.configuration.maxRenderQuality.rawValue)); asked = quality }
         LayerRenderer.Clock().wait(until: timing.optimalInputTime)
         slots.wait()
         guard let command = queue.makeCommandBuffer() else { slots.signal(); return }

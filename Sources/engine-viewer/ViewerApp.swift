@@ -76,7 +76,6 @@ struct Controls: View {
                     Toggle("MetalFX upscaling", isOn: $model.scalesUp).help("Draws at the resolution above and brings it to full size with earlier frames.")
                 }
                 Dial("Glide to new values (seconds)", $model.glide, 0...2).disabled(model.locks).help("Changed values move to their new setting over this time. Off while the shape is locked, where every value compiles.")
-                Toggle("Fewer pixels", isOn: $model.fillsIn).help("Draws a quarter of the pixels, and the rest only where those do not agree.")
                 Toggle("Turn slowly", isOn: $model.turns)
                 Toggle("Lock the shape", isOn: $model.locks).help("Compiles its values in, so it draws faster. While locked, every change of the shape compiles.")
                 Button("Reset Camera") { model.resetCamera() }
