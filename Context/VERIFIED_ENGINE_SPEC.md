@@ -585,7 +585,7 @@ A **surface effect** is a `.threshfx` file that says what a surface looks like w
 What lies between the eye and a surface is an **atmosphere**: a `.threshfx` file with one function, which takes the colour so far and gives the next. A surface effect says what a surface looks like where a ray lands. An atmosphere says what happens on the way.
 
 - **Any number, in order.** `Scene.atmospheres` is a list, and the same file may be in it twice. Fog and glow are files like any other, with no setting of their own in the engine.
-- **The same contract as in the app:** `float3 Atmosphere_X(AtmosphereInput, FormulaParams)`. `fogColor` and `fogIntensity` are always 0 here, because fog is a file.
+- **The same contract as in the app:** `float3 Atmosphere_X(AtmosphereInput, FormulaParams)`. `fogColor` and `fogIntensity` are those of the Fog file if the scene has it, and 0 if not.
 - **They run in the look pass, before the grade.** The app puts its glow after part of the grade, so its glow is a little paler.
 - **Which files, and their order, is structure:** the look compiles again, the shape does not. Values never compile.
 - **`input.glow` and `input.steps` cost.** Only when a file reads one do rays count how close they pass, and then the shape compiles again too. Each step nearer than 0.04 of the shape's units counts, by its length. A ray that lands keeps what it counted before it first as good as touched something. A ray that escapes keeps all of it, so a halo stays on the edge it belongs to. A solved shape is not marched, so it has no glow.

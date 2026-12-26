@@ -27,6 +27,8 @@ public struct FormulaFile: Sendable, Identifiable {
     public var id: String, name: String, author: String?
     public var parameters: [Parameter]
     public var iterations: Int
+    /// What the file says about its controls, line by line, for whoever draws them.
+    public var designations: [String]
     /// What the file asks of the app's marcher that this engine does not do.
     public var notes: [String]
     /// False for one that says its distance jumps.
@@ -55,7 +57,7 @@ public struct FormulaFile: Sendable, Identifiable {
         notes = [("THRESHOLD_CUSTOM_RADIAL_REPEAT", "It jumps at the edge of every scale step, and asks the marcher to stop there. This engine does not, so holes are possible."),
                  ("THRESHOLD_CUSTOM_NORMAL_GRADIENT", "It brings its own shading direction. This engine measures the direction instead.")].filter { text.contains("#define " + $0.0) }.map(\.1)
         sharesRays = !text.contains("#define THRESHOLD_CUSTOM_RADIAL_REPEAT")
-        parameters = body.parameters(declaredIn: text)
+        parameters = body.parameters(declaredIn: text); designations = EffectBody.designations(in: text)
     }
 
     public init(contentsOf url: URL, helpers: [FormulaFile] = []) throws { try self.init(data: Data(contentsOf: url), helpers: helpers) }
@@ -219,6 +221,9 @@ extension EffectBody {
         \(undefining(text))
         static float3 \(function)(formula_support::\(input) input, formula_support::FormulaParams fp) { return \(function)_file::\(entry)(input, fp); }
         """ }
+    /// What a file says about its controls, line by line: `@param`, `@choice`, `@group`, `@section` and whatever else starts with
+    /// an @, without the slashes. The engine only needs the numbers. How to show them is for whoever draws the controls.
+    static func designations(in text: String) -> [String] { text.split(separator: "\n").compactMap { $0.firstMatch(of: /^\s*\/\/\s*(@\w.*?)\s*$/).map { String($0.1) } } }
     static func undefining(_ source: String) -> String {
         Set(source.matches(of: /(?m)^[ \t]*#[ \t]*define[ \t]+([A-Za-z_][A-Za-z0-9_]*)/).map { String($0.1) }).sorted().map { "#undef \($0)" }.joined(separator: "\n")
     }

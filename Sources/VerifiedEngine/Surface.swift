@@ -21,6 +21,8 @@ public struct Surface: Sendable, Equatable {
 public struct SurfaceFile: Sendable, Identifiable {
     public let id: String, name: String, author: String?
     public let parameters: [FormulaFile.Parameter]
+    /// What the file says about its controls, line by line, for whoever draws them.
+    public let designations: [String]
     private let made: Surface
 
     public init(data: Data) throws {
@@ -28,7 +30,7 @@ public struct SurfaceFile: Sendable, Identifiable {
         guard text.firstMatch(of: try! Regex("\\bfloat3\\s+\(entry)\\s*\\(")) != nil else { throw FormulaFile.Problem.missing(entry) }
         // Where the formula's loop ended is not kept for each pixel.
         if text.contains(/\.\s*orbitPoint\b/) { throw FormulaFile.Problem.forbidden("orbitPoint") }
-        id = body.id; name = body.name; author = body.author; parameters = body.parameters(declaredIn: text)
+        id = body.id; name = body.name; author = body.author; parameters = body.parameters(declaredIn: text); designations = EffectBody.designations(in: text)
         var values = [Float](repeating: 0, count: 16); for p in parameters { values[p.index] = p.initial }
         let function = "surface_" + EffectBody.hash(entry + text), sun = text.firstMatch(of: /(?m)^\s*\/\/\s*@sun\s+(\S+)\s+(\S+)\s+(\S+)/).flatMap { m in
             [m.1, m.2, m.3].compactMap { Float($0) }.count == 3 ? SIMD3(Float(m.1)!, Float(m.2)!, Float(m.3)!) : nil }
