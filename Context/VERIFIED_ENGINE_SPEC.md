@@ -588,7 +588,7 @@ What lies between the eye and a surface is an **atmosphere**: a `.threshfx` file
 - **The same contract as in the app:** `float3 Atmosphere_X(AtmosphereInput, FormulaParams)`. `fogColor` and `fogIntensity` are always 0 here, because fog is a file.
 - **They run in the look pass, before the grade.** The app puts its glow after part of the grade, so its glow is a little paler.
 - **Which files, and their order, is structure:** the look compiles again, the shape does not. Values never compile.
-- **`input.glow` and `input.steps` cost.** Only when a file reads one do rays count how close they pass, and then the shape compiles again too. Each step nearer than 0.04 of the shape's units counts, until the ray as good as touches. A solved shape is not marched, so it has no glow.
+- **`input.glow` and `input.steps` cost.** Only when a file reads one do rays count how close they pass, and then the shape compiles again too. Each step nearer than 0.04 of the shape's units counts, by its length. A ray that lands keeps what it counted before it first as good as touched something. A ray that escapes keeps all of it, so a halo stays on the edge it belongs to. A solved shape is not marched, so it has no glow.
 
 ### Eyes and headsets
 

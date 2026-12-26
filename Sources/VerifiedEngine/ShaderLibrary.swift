@@ -718,8 +718,11 @@ enum ShaderLibrary {
     static let geometryPasses = """
     struct Pass { uint block, parent; };
     // For an atmosphere that asks how close a ray passed to surfaces: each step nearer than this, in the shape's own size,
-    // counts for as much as it is nearer. A ray stops counting where it as good as touches, so finer pixels do not glow more,
-    // and fades out towards that, or each step would leave an edge in the glow. A block of rays must then stop before any of its rays could begin to count.
+    // counts for as much as it is nearer. A step is as long as the shape is near, so this adds up the way itself, however it was
+    // cut into steps. Steps that all but touch count by their length too, but no more of them for finer pixels. A ray that
+    // grazes something and escapes keeps all it counted, or the halo would come loose from the edge. One that lands keeps only
+    // what it counted before it first touched anything: the app ends such a ray there, and thin shapes would drown otherwise.
+    // A block of rays must stop before any of its rays could begin to count.
     #if PASSING
     constant float kNear = 0.04f, kPixels = 3.0f;
     #define NEARNESS(USUAL, GAP) max(USUAL, kNear * f.unit + (GAP))
@@ -798,7 +801,7 @@ enum ShaderLibrary {
     #endif
                          uint2 id [[thread_position_in_grid]]) {
     #if PASSING
-        float passing = 0; int taken = 0; bool counts = true;
+        float passing = 0, before = 0; int taken = 0; bool free = true;
     #endif
         const Aim look = aim(id, 1, f, edges); const float3 eye = f.eye.xyz, rd = look.rd, light = f.light.xyz; const float pixel = look.pixel;
         int owner; SolvedHit hit = solveAll(eye, rd, a, owner);
@@ -818,8 +821,8 @@ enum ShaderLibrary {
                     float tear = 1e9f, e = marchRest(eye + t * rd, f, a, who, tear);
                     if (e < f.hitSize * pixel * t * f.step) { landed = true; break; }
     #if PASSING
-                    const float touch = max(0.0008f * t + 0.0005f * f.unit, kPixels * pixel * t); counts = counts && e > touch;
-                    if (counts) passing += max(kNear - e / f.unit, 0.0f) * smoothstep(touch, 2.0f * touch, e); ++taken;
+                    const float touch = max(0.0008f * t + 0.0005f * f.unit, kPixels * pixel * t), counted = max(kNear - e / f.unit, 0.0f);
+                    passing += counted * min(e / touch, 1.0f); free = free && e > touch; if (free) before += counted * smoothstep(touch, 2.0f * touch, e); ++taken;
     #endif
                     t += kTears ? min(e, tear + 0.25f * pixel * t + 1e-5f) : e;   // to the tear, and just across (step_to_cut)
                 }
@@ -843,7 +846,7 @@ enum ShaderLibrary {
         }
         out[id.y * f.size.x + id.x] = r;
     #if PASSING
-        passed[id.y * f.size.x + id.x] = half2(half(0.25f * passing), half(min(float(taken) / 100.0f, 1.0f)));
+        passed[id.y * f.size.x + id.x] = half2(half(0.25f * (owner < 0 ? passing : before)), half(min(float(taken) / 100.0f, 1.0f)));
     #endif
     }
     """
