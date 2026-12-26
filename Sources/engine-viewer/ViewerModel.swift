@@ -104,6 +104,7 @@ final class ViewerModel {
     var sharesShadows = true
     var resolution = 1.0
     var turns = false
+    var fillsIn = true
     /// MetalFX: draws at `resolution` and scales up to the full size.
     var scalesUp = false
     /// What MetalFX did in the last frames.

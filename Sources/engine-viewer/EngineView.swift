@@ -49,7 +49,7 @@ struct EngineView: NSViewRepresentable {
             shown = scene
             let w = drawable.texture.width, h = drawable.texture.height
             do {
-                let options = Renderer.Options(strategy: model.solves ? .solved : .marched, isExact: model.isExact, sharesRays: model.sharesRays, sharesShadows: model.sharesShadows, isLocked: model.locks)
+                var options = Renderer.Options(strategy: model.solves ? .solved : .marched, isExact: model.isExact, sharesRays: model.sharesRays, sharesShadows: model.sharesShadows, isLocked: model.locks); options.fillsIn = model.fillsIn
                 let milliseconds: Double; var report: String?
                 if #available(macOS 26.0, *), model.scalesUp {
                     (milliseconds, report) = try drawScaled(scene, with: renderer, options: options, on: drawable)

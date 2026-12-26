@@ -28,6 +28,7 @@ final class VisionModel {
     var castsShadows = true { didSet { send() } }
     var sharesRays = true { didSet { send() } }
     var bakesShade = true { didSet { send() } }
+    var fillsIn = true { didSet { send() } }
     var locks = false { didSet { send() } }
     /// The scene's own colours, or plain ones.
     var paints = true { didSet { send() } }
@@ -75,7 +76,7 @@ final class VisionModel {
     private func send() {
         guard let file else { return }
         var scene = file.scene(with: changes.values, iterations: changes.iterations).stepping(steps[name] ?? 1); if !paints { scene.palette = nil }
-        var options = Renderer.Options(sharesRays: sharesRays, castsShadows: castsShadows, isLocked: locks); options.bakesShade = bakesShade
+        var options = Renderer.Options(sharesRays: sharesRays, castsShadows: castsShadows, isLocked: locks); options.bakesShade = bakesShade; options.fillsIn = fillsIn
         shared.wanted = .init(scene: scene, eye: file.camera.eye, far: file.camera.far, options: options, place: place, name: name, foveation: Float(foveation))
     }
 }

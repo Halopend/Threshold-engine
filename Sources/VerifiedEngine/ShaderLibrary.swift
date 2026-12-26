@@ -716,6 +716,7 @@ enum ShaderLibrary {
     """
 
     static let geometryPasses = """
+    \(FillIn.pick)
     struct Pass { uint block, parent; };
     // Shared rays: how far a whole block of pixels is clear. (Clear.of_neighbour)
     kernel void blocks(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], constant Pass& pass [[buffer(2)]],
@@ -771,7 +772,8 @@ enum ShaderLibrary {
     // it was. So where shapes lie behind folds, everything is marched up to there first, and solved from there
     // on. A pass of its own: few rays need it, and inside the geometry pass it slows them all.
     kernel void nearby(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], constant Pass& pass [[buffer(2)]],
-                       device const float* in [[buffer(3)]], device Record* out [[buffer(4)]], constant float* edges [[buffer(6)]], uint2 id [[thread_position_in_grid]]) {
+                       device const float* in [[buffer(3)]], device Record* out [[buffer(4)]], constant float* edges [[buffer(6)]], constant uint& pixels [[buffer(10)]], device const uint* list [[buffer(9)]], uint2 id [[thread_position_in_grid]]) {
+        if (!picked(id, pixels, list)) return;
         float t = 0; if (pass.parent) { uint2 q = id / pass.parent; t = in[q.y * ((f.size.x + pass.parent - 1) / pass.parent) + q.x]; }
         const Aim look = aim(id, 1, f, edges); const float3 eye = f.eye.xyz, rd = look.rd; const float pixel = look.pixel, stop = min(f.far, clearedReach(f)); Record r = { -1.0f, 0, kNothing, 0 }; int who = -1;
         for (int i = 0; i < int(f.steps) && t < stop; ++i) {
@@ -783,7 +785,8 @@ enum ShaderLibrary {
     }
     kernel void geometry(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], constant Pass& pass [[buffer(2)]],
                          device const float* in [[buffer(3)]], device Record* out [[buffer(4)]],
-                         device const float* cleared [[buffer(5)]], constant float* edges [[buffer(6)]], uint2 id [[thread_position_in_grid]]) {
+                         device const float* cleared [[buffer(5)]], constant float* edges [[buffer(6)]], constant uint& pixels [[buffer(10)]], device const uint* list [[buffer(9)]], uint2 id [[thread_position_in_grid]]) {
+        if (!picked(id, pixels, list)) return;
         const Aim look = aim(id, 1, f, edges); const float3 eye = f.eye.xyz, rd = look.rd, light = f.light.xyz; const float pixel = look.pixel;
         int owner; SolvedHit hit = solveAll(eye, rd, a, owner);
         if (kFolds || kMarches) {
@@ -850,7 +853,8 @@ enum ShaderLibrary {
         }
     }
     kernel void orbits(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], device const Record* records [[buffer(4)]], constant float* edges [[buffer(6)]],
-                       device Paint* out [[buffer(7)]], constant uint* levels [[buffer(8)]], texture3d<float> grid [[texture(0)]], uint2 id [[thread_position_in_grid]]) {
+                       device Paint* out [[buffer(7)]], constant uint* levels [[buffer(8)]], texture3d<float> grid [[texture(0)]], constant uint& pixels [[buffer(10)]], device const uint* list [[buffer(9)]], uint2 id [[thread_position_in_grid]]) {
+        if (!picked(id, pixels, list)) return;
         const uint i = id.y * f.size.x + id.x; const Record r = records[i]; if (r.owner == kNothing) return;
         const Aim look = aim(id, 1, f, edges); const float3 p = f.eye.xyz + r.t * look.rd, n = unpackNormal(r.normal); const uint node = r.owner & 0xffffff;
         float3 o = float3(1, 0.5f, 0.5f); if (f.passes > 0) o = orbitAt(p, node, int(f.passes), f, a);

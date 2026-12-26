@@ -53,6 +53,7 @@ struct ControlView: View {
                 Toggle("Shadows", isOn: $model.castsShadows)
                 Toggle("Share rays", isOn: $model.sharesRays)
                 Toggle("Baked shade", isOn: $model.bakesShade)
+                Toggle("Fewer pixels", isOn: $model.fillsIn)
                 Toggle("Lock the shape", isOn: $model.locks)
                 LabeledContent("Render quality") { Slider(value: $quality, in: 0.1...1).onChange(of: quality) { Sharpness.shared.quality = Float(quality) }.disabled(!model.isInside) }
                 Text(String(format: "%.0f%%. The display would choose %.0f%%.", quality * 100, usual * 100)).font(.callout).foregroundStyle(.secondary)
