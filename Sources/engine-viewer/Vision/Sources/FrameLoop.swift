@@ -1,8 +1,34 @@
 import ARKit
 import CompositorServices
+import Synchronization
 import Metal
 import VerifiedEngine
 import simd
+
+/// Where the display's pixels are finest, and how good it is asked to be.
+final class Sharpness: Sendable {
+    static let shared = Sharpness()
+    /// Degrees to the right of straight ahead and up, for the left eye.
+    struct Seen: Sendable {
+        var now: SIMD2<Float>?, least = SIMD2<Float>(repeating: .infinity), most = SIMD2<Float>(repeating: -.infinity), frames = 0
+        /// How far it has been, sideways and up, since it was last reset. The display keeps the same place where it does not follow the eyes.
+        var moved: SIMD2<Float> { frames > 0 ? most - least : .zero }
+    }
+    private let state = Mutex((Seen(), Float(0)))
+    var seen: Seen { state.withLock { $0.0 } }
+    /// From 0 to 1. 0 until the display has said what it would choose.
+    var quality: Float { get { state.withLock { $0.1 } } set { state.withLock { $0.1 = newValue } } }
+    func reset() { state.withLock { $0.0 = Seen() } }
+    /// `view` with the display's own pixels.
+    func see(_ view: EyeView) {
+        func middle(_ edges: [Float]) -> Float? {
+            let sizes = zip(edges, edges.dropFirst()).map { abs($1 - $0) }.map { $0 > 0 ? $0 : .infinity }; guard let least = sizes.min(), let most = sizes.filter(\.isFinite).max(), most > 1.05 * least else { return nil }
+            let fine = sizes.indices.filter { sizes[$0] < 1.02 * least }; return atan(0.5 * (edges[fine.first!] + edges[fine.last! + 1])) * 180 / .pi
+        }
+        guard let x = middle(view.columns), let y = middle(view.rows) else { return }
+        state.withLock { let at = SIMD2(x, y); $0.0.now = at; $0.0.least = min($0.0.least, at); $0.0.most = max($0.0.most, at); $0.0.frames += 1 }
+    }
+}
 
 /// Draws frames for the headset on a thread of its own.
 final class FrameLoop {
@@ -41,6 +67,7 @@ final class FrameLoop {
         guard let frame = layer.queryNextFrame() else { return }
         frame.startUpdate(); let wanted = shared.wanted; frame.endUpdate()
         guard let timing = frame.predictTiming() else { return }
+        let quality = Sharpness.shared.quality; if quality > 0, quality != asked { layer.renderQuality = .init(quality); asked = quality }
         LayerRenderer.Clock().wait(until: timing.optimalInputTime)
         slots.wait()
         guard let command = queue.makeCommandBuffer() else { slots.signal(); return }
@@ -58,8 +85,10 @@ final class FrameLoop {
         let views = drawable.views.indices.map { k -> EyeView in
             let view = drawable.views[k], map = map(drawable, view)
             let size = map.map { $0.0.physicalSize(layer: $0.1) } ?? MTLSize(width: Int(view.textureMap.viewport.width), height: Int(view.textureMap.viewport.height), depth: 1)
-            return EyeView(sceneFromEye: sceneFromHead * view.transform, projection: drawable.computeProjection(viewIndex: k), width: size.width, height: size.height,
-                           viewer: viewer, rates: map?.0, layer: map?.1 ?? 0, far: wanted.far * max(standing.scale, 1) + simd_distance(viewer, wanted.eye)).foveated(growth: wanted.foveation)   // and moving away does not cut the scene
+            let whole = EyeView(sceneFromEye: sceneFromHead * view.transform, projection: drawable.computeProjection(viewIndex: k), width: size.width, height: size.height,
+                           viewer: viewer, rates: map?.0, layer: map?.1 ?? 0, far: wanted.far * max(standing.scale, 1) + simd_distance(viewer, wanted.eye))   // moving away does not cut the scene
+            if k == 0 { Sharpness.shared.see(whole) }
+            return whole.foveated(growth: wanted.foveation)
         }
         // The room kept clear is as large in the room whatever the scene's size.
         // Changed values glide, as in the Mac window. Locked ones are compiled in, so they cannot.
@@ -88,9 +117,11 @@ final class FrameLoop {
         }
         command.commit()
         // For whoever reads the console: what the window shows, every few seconds.
-        count += 1; if count % 270 == 0 { let r = shared.readout; print(String(format: "%@%@: %.1f ms GPU, %.1f ms a frame, slowest %.1f, %.0f fps, %d x %d", wanted.name, wanted.options.castsShadows ? " with shadows" : "", r.meter.gpu * 1000, r.meter.frame * 1000, r.meter.slowest * 1000, r.meter.framesPerSecond, r.drawn.x, r.drawn.y) + (wanted.options.isLocked ? ", locked" : "")); fflush(stdout) }
+        count += 1; if count % 270 == 0 { let r = shared.readout; print(String(format: "%@%@: %.1f ms GPU, %.1f ms a frame, slowest %.1f, %.0f fps, %d x %d", wanted.name, wanted.options.castsShadows ? " with shadows" : "", r.meter.gpu * 1000, r.meter.frame * 1000, r.meter.slowest * 1000, r.meter.framesPerSecond, r.drawn.x, r.drawn.y) + (wanted.options.isLocked ? ", locked" : "")); let s = Sharpness.shared.seen; print("sharpest at", s.now.map { "\($0)" } ?? "nowhere: even pixels", "has moved", s.moved, "in", s.frames, "frames, quality", layer.renderQuality.rawValue); fflush(stdout) }
     }
     private var count = 0
+    /// The render quality last asked for.
+    private var asked: Float = 0
     /// When the last frame was shown, for what moves on its own.
     private var stepped = 0.0
     /// The scene as last drawn, on its way to the one asked for, and when.
