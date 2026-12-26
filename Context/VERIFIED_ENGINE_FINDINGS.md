@@ -755,3 +755,18 @@ Whole frames, both eyes, fastest of 10, alternating. "Changed" is pixels more th
 
 - **What changes to the eye:** faint, broad shading on large flat walls, such as *Tunnel*'s, gets softer or goes. Hits do not move.
 - **A scene that is mostly sky pays for the grid** and gets little back.
+
+**On the headset,** the speed test's own views, both eyes at 2048 × 1984, evenly spread, fastest of 20, one run. The main app was open too, so the times may be a little high.
+
+| Scene | No grid | Grid | Half size, grid |
+|---|---|---|---|
+| Dancing Math | 54.0 | **44.8** | 11.0 |
+| Tuned | 63.5 | **54.3** | 14.8 |
+| Tunnel | 61.7 | **54.3** | 14.9 |
+| Clowning Around | 49.0 | **45.5** | 11.8 |
+| Mandala | 52.3 | **49.8** | 16.6 |
+| Reap x2 | 64.0 | 64.5 | 15.5 |
+| A Space Ring Odyssey | 8.2 | 8.3 | 2.8 |
+| Start | **70.3** | 73.2 | 18.5 |
+
+*Start* was a little faster on the Mac and is a little slower here. It ran once, so that may be noise.
