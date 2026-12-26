@@ -37,10 +37,13 @@ let mixed3 = [Level(group: .icosahedron, corner: 0, distance: 1.25, ratio: 0.38,
 let mixed4 = [Level(group: .cell24, corner: 0, distance: 1.2, ratio: 0.4, turn: 0.4, shape: .solid(corner: 1)), Level(group: .tesseract, corner: 3, distance: 1.2, ratio: 0.42, turn: 0.5, shape: .solid(corner: 0)), Level(group: .cell120, corner: 0, distance: 1.15, ratio: 0.4, shape: .ball)]
 /// `engine-demo formulas [folder]`: every distance formula in the repository, from its .threshfx file.
 let formulas = CommandLine.arguments.dropFirst().first == "formulas"
+/// The files in a folder of the engine, or of the app where the engine sits inside it.
+let engine = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+@MainActor func contents(_ path: String, ofApp: Bool = true) -> [URL] { (try? FileManager.default.contentsOfDirectory(at: (ofApp ? engine.deletingLastPathComponent() : engine).appending(path: path), includingPropertiesForKeys: nil)) ?? [] }
+@MainActor func formulaFiles() -> [URL] { contents("Formulas", ofApp: false) + contents("Threshold/Examples/Formulas/DE") }
 @MainActor func formulaScenes(step: Float = 1) throws -> [(String, Scene)] {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    let kleinian = try FormulaFile(contentsOf: root.appending(path: "Engine/Formulas/Kleinian.threshfx"))
-    return try ["Engine/Formulas", "Threshold/Examples/Formulas/DE"].flatMap { try FileManager.default.contentsOfDirectory(at: root.appending(path: $0), includingPropertiesForKeys: nil) }
+    let kleinian = try FormulaFile(contentsOf: engine.appending(path: "Formulas/Kleinian.threshfx"))
+    return try formulaFiles()
         .filter { $0.pathExtension == "threshfx" }.sorted { $0.lastPathComponent < $1.lastPathComponent }.map { url in
             let file = try FormulaFile(contentsOf: url, helpers: [kleinian])
             return (file.name, Scene(nodes: [Node(.formula(file.formula(container: 1.6, step: step)), color: SIMD3(0.9, 0.7, 0.45))]))
@@ -74,14 +77,12 @@ let scenes: [(String, Scene)] = leveled ? [("mixed", spread(nested(.solid(corner
 /// `engine-demo scenes folder [part of a name]`: every scene of the app that the engine can draw whole.
 /// With `<scene>.depth` files in the folder (1024 x 1024 floats, the app's own depth), compares every pixel.
 if CommandLine.arguments.dropFirst().first == "scenes", let folder = CommandLine.arguments.dropFirst(2).first {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    let kleinian = try FormulaFile(contentsOf: root.appending(path: "Engine/Formulas/Kleinian.threshfx")), side = 1024
-    func contents(_ path: String) throws -> [URL] { try FileManager.default.contentsOfDirectory(at: root.appending(path: path), includingPropertiesForKeys: nil) }
-    let formulas = SceneFile.formulas(try (contents("Engine/Formulas") + contents("Threshold/Examples/Formulas/DE")).map { try FormulaFile(contentsOf: $0, helpers: [kleinian]) })
+    let kleinian = try FormulaFile(contentsOf: engine.appending(path: "Formulas/Kleinian.threshfx")), side = 1024
+    let formulas = SceneFile.formulas(try formulaFiles().map { try FormulaFile(contentsOf: $0, helpers: [kleinian]) })
     let only = CommandLine.arguments.dropFirst(3).first
     try FileManager.default.createDirectory(atPath: folder + "/engine", withIntermediateDirectories: true)
     print("Scene: GPU ms at \(side) x \(side) without shadows, every ray alone / rays shared, then the same with shadows")
-    for url in try (["Scenes", "Mixed", "Music Presets"].flatMap({ try contents("Threshold/Examples/\($0)") }) + contents("SampleScenes/PORT")).filter({ $0.pathExtension.hasPrefix("thresh") }).sorted(by: { $0.path < $1.path }) {
+    for url in (["Scenes", "Mixed", "Music Presets"].flatMap({ contents("Threshold/Examples/\($0)") }) + contents("SampleScenes/PORT")).filter({ $0.pathExtension.hasPrefix("thresh") }).sorted(by: { $0.path < $1.path }) {
         if let only, !url.lastPathComponent.localizedCaseInsensitiveContains(only) { continue }
         var file: SceneFile
         do { file = try SceneFile(data: Data(contentsOf: url), formulas: formulas) } catch { print("\(url.lastPathComponent): \(error.localizedDescription)"); continue }

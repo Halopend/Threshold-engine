@@ -118,16 +118,17 @@ final class ViewerModel {
     private let boxID = Node(.formula(.mandelbox()))
     private let formulaID = Node(.formula(.mandelbox()))
 
-    /// The repository's own formulas, found next to this source file: this is a tool for development.
+    /// The engine's own formulas and scenes, found next to this source file, and the app's where the engine sits inside
+    /// it: this is a tool for development.
     init() {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        for folder in ["Engine/Formulas", "Threshold/Examples/Formulas/DE"] {
+        let engine = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent(), app = engine.deletingLastPathComponent()
+        func contents(_ folder: URL) -> [URL] { (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] }
+        for folder in [engine.appending(path: "Formulas"), app.appending(path: "Threshold/Examples/Formulas/DE")] {
             // Kleinian first: another file calls it.
-            let urls = (try? FileManager.default.contentsOfDirectory(at: root.appending(path: folder), includingPropertiesForKeys: nil)) ?? []
-            for url in urls.filter({ $0.pathExtension == "threshfx" }).sorted(by: { ($0.lastPathComponent != "Kleinian.threshfx" ? 1 : 0, $0.path) < ($1.lastPathComponent != "Kleinian.threshfx" ? 1 : 0, $1.path) }) { open(url) }
+            for url in contents(folder).filter({ $0.pathExtension == "threshfx" }).sorted(by: { ($0.lastPathComponent != "Kleinian.threshfx" ? 1 : 0, $0.path) < ($1.lastPathComponent != "Kleinian.threshfx" ? 1 : 0, $1.path) }) { open(url) }
         }
         fileProblem = files.isEmpty ? "No formulas were found next to the engine's source. Open one instead." : fileProblem
-        let scenes = ["Threshold/Examples/Scenes", "Threshold/Examples/Mixed", "Threshold/Examples/Music Presets", "SampleScenes/PORT", "Engine/Scenes"].flatMap { (try? FileManager.default.contentsOfDirectory(at: root.appending(path: $0), includingPropertiesForKeys: nil)) ?? [] }
+        let scenes = ["Threshold/Examples/Scenes", "Threshold/Examples/Mixed", "Threshold/Examples/Music Presets", "SampleScenes/PORT"].flatMap { contents(app.appending(path: $0)) } + contents(engine.appending(path: "Scenes"))
         for url in scenes {
             if let file = try? read(url), file.missing.isEmpty { sceneFiles.append(file) }
         }

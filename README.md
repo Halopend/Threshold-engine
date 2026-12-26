@@ -1,6 +1,8 @@
 # Verified engine
 
-The engine described in [the specification](../Context/VERIFIED_ENGINE_SPEC.md). What was measured is in [the findings](../Context/VERIFIED_ENGINE_FINDINGS.md). It stands apart from the app and shares no code with it.
+The engine described in [the specification](Context/VERIFIED_ENGINE_SPEC.md). What was measured is in [the findings](Context/VERIFIED_ENGINE_FINDINGS.md). The laws it relies on are proven in Lean, in [`Proofs`](Proofs/README.md): `Scripts/check_proofs.sh`.
+
+It is a Swift package of its own, made for [Threshold](https://github.com/Halopend/MetalRaymarch-main), which has it as a submodule in `Engine/`. It shares no code with the app. The viewer, some tests and the headset app also use the app's scenes and formulas, and find them only from inside a checkout of the app.
 
 ```
 swift test

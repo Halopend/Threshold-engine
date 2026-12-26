@@ -313,13 +313,15 @@ struct EngineTests {
         levels[1].tilt = 0.5; levels[1].turn = -1; _ = try draw(Scene(nodes: [Node(.polytopeRepeat(PolytopeRepeat(levels: levels)))])); #expect(renderer.geometryCompiles == 4)
     }
 
-    static let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    /// Every distance formula in the repository, by file name.
+    static let engine = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    /// The app, where the engine sits inside it. Tests that need its files are skipped elsewhere.
+    static let app = engine.deletingLastPathComponent(), hasApp = FileManager.default.fileExists(atPath: app.appending(path: "Threshold/Examples").path)
+    /// Every distance formula there is, by file name.
     static let formulas: [String: FormulaFile] = {
-        func files(_ folder: String) -> [URL] { try! FileManager.default.contentsOfDirectory(at: repository.appending(path: folder), includingPropertiesForKeys: nil).filter { $0.pathExtension == "threshfx" } }
+        func files(_ folder: URL) -> [URL] { ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "threshfx" } }
         func name(_ url: URL) -> String { url.deletingPathExtension().lastPathComponent }
-        let kleinian = try! FormulaFile(contentsOf: repository.appending(path: "Engine/Formulas/Kleinian.threshfx"))
-        return Dictionary(uniqueKeysWithValues: (files("Engine/Formulas") + files("Threshold/Examples/Formulas/DE")).map { (name($0), try! FormulaFile(contentsOf: $0, helpers: [kleinian])) })
+        let kleinian = try! FormulaFile(contentsOf: engine.appending(path: "Formulas/Kleinian.threshfx"))
+        return Dictionary(uniqueKeysWithValues: (files(engine.appending(path: "Formulas")) + files(app.appending(path: "Threshold/Examples/Formulas/DE"))).map { (name($0), try! FormulaFile(contentsOf: $0, helpers: [kleinian])) })
     }()
     /// The rays of `camera`, in double precision.
     func ray(_ x: Int, _ y: Int) -> SIMD3<Double> {
@@ -335,9 +337,9 @@ struct EngineTests {
         return t < truth + 1e-4 * t && distance(t) < slack * half * t + 1e-4
     }
 
-    @Test("A formula file draws the sphere and ring it describes, with its own values")
+    @Test("A formula file draws the sphere and ring it describes, with its own values", .enabled(if: hasApp))
     func sphereAndRing() throws {
-        let file = try FormulaFile(contentsOf: Self.repository.appending(path: "ThresholdTests/Fixtures/test-distance-estimator.threshfx"))
+        let file = try FormulaFile(contentsOf: Self.app.appending(path: "ThresholdTests/Fixtures/test-distance-estimator.threshfx"))
         #expect(file.parameters.map(\.name) == ["Sphere Radius", "Ring Radius", "Ring Thickness", "Tilt"] && file.parameters[3].initial == 0.3)
         for (radius, ring, thick, tilt) in [(0.45, 0.85, 0.11, 0.3), (0.6, 1.2, 0.2, -0.7)] {
             let drawn = try draw(Scene(nodes: [Node(.formula(file.formula([0: Float(radius), 1: Float(ring), 2: Float(thick), 3: Float(tilt)])))]))
@@ -405,7 +407,7 @@ struct EngineTests {
         _ = try draw(scene); #expect(renderer.geometryCompiles == 1)
     }
 
-    @Test("Files that are not a distance formula are refused, with the reason")
+    @Test("Files that are not a distance formula are refused, with the reason", .enabled(if: hasApp))
     func refusals() throws {
         func load(_ source: String, _ more: String = "") throws { _ = try FormulaFile(data: Data(#"{"threshfx":2,"effect":{"kind":"fractal","id":"x","name":"X","entry":"DE_X"\#(more),"source":\#(String(decoding: try JSONEncoder().encode(source), as: UTF8.self))}}"#.utf8)) }
         let good = "FORCE_INLINE float DE_X_Dist(float3 p, FormulaParams fp, float3x3 rot, int n) { return length(p) - 1; }"
@@ -415,7 +417,7 @@ struct EngineTests {
         #expect(throws: FormulaFile.Problem.self) { try load("float DE_Y_Dist(float3 p) { return 0; }") }
         #expect(throws: FormulaFile.Problem.self) { try load(good, #","abi":2"#) }
         #expect(throws: FormulaFile.Problem.self) { try load(good, #","dependencies":["kleinian"]"#) }
-        #expect(throws: FormulaFile.Problem.self) { try FormulaFile(contentsOf: Self.repository.appending(path: "Threshold/Examples/Formulas/Surface/Simple Surface.threshfx")) }
+        #expect(throws: FormulaFile.Problem.self) { try FormulaFile(contentsOf: Self.app.appending(path: "Threshold/Examples/Formulas/Surface/Simple Surface.threshfx")) }
         #expect(throws: FormulaFile.Problem.self) { try FormulaFile(data: Data("hello".utf8)) }
     }
 
@@ -459,9 +461,9 @@ struct EngineTests {
     }
 
     /// The numbers are what the app's own code packs for the same files.
-    @Test("Scenes open where the app opens them, and say what is not drawn")
+    @Test("Scenes open where the app opens them, and say what is not drawn", .enabled(if: hasApp))
     func scenes() throws {
-        func open(_ name: String) throws -> SceneFile { try SceneFile(data: Data(contentsOf: Self.repository.appending(path: "Threshold/Examples/Scenes/\(name).thresh")), formulas: SceneFile.formulas(Self.formulas.values.filter { $0.name != "Menger Sponge" })) }
+        func open(_ name: String) throws -> SceneFile { try SceneFile(data: Data(contentsOf: Self.app.appending(path: "Threshold/Examples/Scenes/\(name).thresh")), formulas: SceneFile.formulas(Self.formulas.values.filter { $0.name != "Menger Sponge" })) }
         let palace = try open("Crystal Palace"), node = palace.scene.nodes[0], turn = simd_float3x3(node.placement.rotation) * node.placement.scale
         #expect(simd_distance(turn.columns.2, -SIMD3(1.6304601, -0.04794254, -0.16536044)) < 1e-4 && simd_distance(turn.columns.0, SIMD3(-0.1080629, 0.9409125, -1.3383008)) < 1e-4)
         let p = try #require(palace.scene.palette); #expect(p.mapping == .iterations && p.stops.count == 5 && abs(p.repeats - 0.4702508) < 1e-6 && p.passes == 8 && p.unit == node.placement.scale && p.fogAmount > 0)

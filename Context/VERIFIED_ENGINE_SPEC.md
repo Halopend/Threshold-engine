@@ -18,7 +18,7 @@ Correctness is a condition, not a third goal: a fast wrong picture does not coun
 **The engine stays lightweight and simple.** This is a rule, not a wish:
 
 - A law, block or number stays only if it removes work or widens what the engine can draw.
-- The engine is `Engine/Sources/VerifiedEngine`, and nothing else. The Mac and headset viewers are temporary, for trying it out. Their controls stay in them, and nothing is added to the engine only for a viewer.
+- The engine is `Sources/VerifiedEngine`, and nothing else. The Mac and headset viewers are temporary, for trying it out. Their controls stay in them, and nothing is added to the engine only for a viewer.
 
 ### Where the time goes
 
@@ -175,7 +175,7 @@ A node with transforms is cut to a ball: the tightest one that provably holds th
 - **What a scene gives up:** a formula is compiled when it loads, and folds inside it are parameters of the formula, not transforms that can be reordered.
 - In a plain union, a formula's wrong estimate can only leave holes in its own shape, because each part is stepped by its own rule (`Clear.union`). Intersecting, subtracting or blending with a formula spreads its label to the result.
 
-**Where things have landed.** Mandelbulb, Kleinian and most of the app's other fractals are formula files in `Engine/Formulas`. The Mandelbox is a formula in code, and its single step is an engine transform. Twist, Bend, Ripple, Vortex and Ring Wrap are in neither yet.
+**Where things have landed.** Mandelbulb, Kleinian and most of the app's other fractals are formula files in `Formulas`. The Mandelbox is a formula in code, and its single step is an engine transform. Twist, Bend, Ripple, Vortex and Ring Wrap are in neither yet.
 
 ## 7. Laws
 

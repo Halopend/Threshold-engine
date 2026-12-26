@@ -6,13 +6,13 @@ import simd
 
 @Suite("A scene's formula")
 struct SceneFormulaTests {
-    @Test("Every scene opens at its saved values, and changing them compiles nothing")
+    @Test("Every scene opens at its saved values, and changing them compiles nothing", .enabled(if: EngineTests.hasApp))
     func values() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        func files(_ folder: String, _ kind: String) throws -> [URL] { try FileManager.default.contentsOfDirectory(at: root.appending(path: folder), includingPropertiesForKeys: nil).filter { $0.pathExtension == kind } }
-        let kleinian = try FormulaFile(contentsOf: root.appending(path: "Engine/Formulas/Kleinian.threshfx"))
-        let formulas = SceneFile.formulas(try (files("Engine/Formulas", "threshfx") + files("Threshold/Examples/Formulas/DE", "threshfx")).compactMap { try? FormulaFile(contentsOf: $0, helpers: [kleinian]) })
-        let scenes = try files("Threshold/Examples/Scenes", "thresh").compactMap { try? SceneFile(data: Data(contentsOf: $0), formulas: formulas) }
+        let engine = EngineTests.engine, app = EngineTests.app
+        func files(_ folder: URL, _ kind: String) throws -> [URL] { try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == kind } }
+        let kleinian = try FormulaFile(contentsOf: engine.appending(path: "Formulas/Kleinian.threshfx"))
+        let formulas = SceneFile.formulas(try (files(engine.appending(path: "Formulas"), "threshfx") + files(app.appending(path: "Threshold/Examples/Formulas/DE"), "threshfx")).compactMap { try? FormulaFile(contentsOf: $0, helpers: [kleinian]) })
+        let scenes = try files(app.appending(path: "Threshold/Examples/Scenes"), "thresh").compactMap { try? SceneFile(data: Data(contentsOf: $0), formulas: formulas) }
         var withControls = 0
         for file in scenes {
             #expect(SceneCompiler.pack(file.scene(with: [:])) == SceneCompiler.pack(file.scene))
@@ -25,13 +25,13 @@ struct SceneFormulaTests {
         #expect(withControls > 0)
     }
 
-    @Test("The scenes that must work open whole")
+    @Test("The scenes that must work open whole", .enabled(if: EngineTests.hasApp))
     func mustHaves() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        func files(_ folder: String) throws -> [URL] { try FileManager.default.contentsOfDirectory(at: root.appending(path: folder), includingPropertiesForKeys: nil) }
-        let kleinian = try FormulaFile(contentsOf: root.appending(path: "Engine/Formulas/Kleinian.threshfx"))
-        let formulas = SceneFile.formulas(try (files("Engine/Formulas") + files("Threshold/Examples/Formulas/DE")).compactMap { try? FormulaFile(contentsOf: $0, helpers: [kleinian]) })
-        let scenes = try (files("Threshold/Examples/Scenes") + files("Threshold/Examples/Music Presets") + files("Engine/Scenes")).compactMap { try? SceneFile(data: Data(contentsOf: $0), formulas: formulas) }
+        let engine = EngineTests.engine, app = EngineTests.app
+        func files(_ folder: URL) throws -> [URL] { try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) }
+        let kleinian = try FormulaFile(contentsOf: engine.appending(path: "Formulas/Kleinian.threshfx"))
+        let formulas = SceneFile.formulas(try (files(engine.appending(path: "Formulas")) + files(app.appending(path: "Threshold/Examples/Formulas/DE"))).compactMap { try? FormulaFile(contentsOf: $0, helpers: [kleinian]) })
+        let scenes = try (files(app.appending(path: "Threshold/Examples/Scenes")) + files(app.appending(path: "Threshold/Examples/Music Presets")) + files(engine.appending(path: "Scenes"))).compactMap { try? SceneFile(data: Data(contentsOf: $0), formulas: formulas) }
         for name in ["Dancing Math", "Reap x2", "Clowning Around", "A Space Ring Odyssey", "Start", "Tuned", "Tunnel", "Mandala"] {
             let file = scenes.first { $0.name == name }
             #expect(file != nil, "\(name)"); #expect(file?.missing == [], "\(name)")
@@ -40,8 +40,8 @@ struct SceneFormulaTests {
 
     @Test("A Mandelbox file is the app's recurrence, worked out here in double precision")
     func mandelbox() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let f = try FormulaFile(contentsOf: root.appending(path: "Engine/Formulas/Mandelbox.threshfx")).formula([0: 0.92, 1: 1, 2: 0.5, 3: 3.15], iterations: 5, container: 6)
+        let engine = EngineTests.engine
+        let f = try FormulaFile(contentsOf: engine.appending(path: "Formulas/Mandelbox.threshfx")).formula([0: 0.92, 1: 1, 2: 0.5, 3: 3.15], iterations: 5, container: 6)
         let camera = Camera(eye: SIMD3(1.3, 2, 9)), renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!)
         try renderer.render(Scene(nodes: [Node(.formula(f))]), camera: camera, width: 160, height: 90)
         let records = renderer.records.contents().bindMemory(to: Record.self, capacity: 160 * 90), view = EyeView(camera, width: 160, height: 90); var hits = 0, wrong = 0

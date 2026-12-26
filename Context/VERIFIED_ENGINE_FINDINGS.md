@@ -242,7 +242,7 @@ Program: `Proofs/Experiments/shared_rays.swift`.
 
 > **The first version only.** Most of what "Not in it yet" lists has been built since. [The specification](VERIFIED_ENGINE_SPEC.md#8-how-the-engine-draws) says what the engine does now.
 
-[`Engine/`](../Engine/README.md) puts the parts together: a scene of nodes with permanent IDs, a compiler that writes the source for exactly those nodes, values packed on the CPU with the slice and placement merged, shared rays, solved repeats, a hit record, and a look pass in its own library. It shares no code with the app.
+[`Engine/`](../README.md) puts the parts together: a scene of nodes with permanent IDs, a compiler that writes the source for exactly those nodes, values packed on the CPU with the slice and placement merged, shared rays, solved repeats, a hit record, and a look pass in its own library. It shares no code with the app.
 
 Milliseconds per 1920 × 1080 frame on the development Mac's GPU, fastest of 8, with shading and hard shadows. "March everything" is the same engine with solving and sharing turned off.
 
@@ -532,7 +532,7 @@ Geometry in GPU milliseconds on the development Mac, fastest frame, both eyes. T
 
 **Checked:** against a list of every ball, through the display's own map and an inverted projection; shared against unshared rays; both eyes together against each alone; colours and depths read back from a display-like target.
 
-**`Engine/Sources/engine-viewer/Vision/`** is a small app for the headset, for development. It runs in the simulator, which has one eye and even pixels. It is as temporary as the viewer it sits beside. First run on a headset, before colours and foveation: *Syncope* with shadows at about 43 frames a second, 2048 × 1984 for each eye. Those rates are rough.
+**`Sources/engine-viewer/Vision/`** is a small app for the headset, for development. It runs in the simulator, which has one eye and even pixels. It is as temporary as the viewer it sits beside. First run on a headset, before colours and foveation: *Syncope* with shadows at about 43 frames a second, 2048 × 1984 for each eye. Those rates are rough.
 
 ### Shorter ways to fold (2026-12-26)
 
