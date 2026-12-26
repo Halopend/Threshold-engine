@@ -27,5 +27,9 @@ struct EasingTests {
         // A count jumps. A number between glides.
         func formula(_ v: [Float]) -> Scene { node.content = .formula(Formula(function: "f", source: "", values: v, container: 1)); return Scene(nodes: [node]) }
         if case .formula(let f) = formula([4, 0.5]).moved(toward: formula([8, 1.5]), share: 0.5).nodes[0].content { #expect(f.values == [8, 1]) }
+        // Steps are the shorter of the two until the values have settled, and then what was asked for.
+        func stepped(_ v: Float, _ step: Float) -> Scene { node.content = .formula(Formula(function: "f", source: "", values: [v], container: 1, step: step)); return Scene(nodes: [node]) }
+        func step(_ s: Scene) -> Float { if case .formula(let f) = s.nodes[0].content { f.step } else { 0 } }
+        #expect(step(stepped(0.5, 0.65).moved(toward: stepped(1.5, 1), share: 0.5)) == 0.65); #expect(step(stepped(1.5, 0.65).moved(toward: stepped(1.5, 1), share: 0.5)) == 1)
     }
 }

@@ -828,9 +828,9 @@ enum ShaderLibrary {
     /// A pass of its own, only for scenes with a palette: what the surface under each pixel is coloured by. Three numbers of
     /// the formula's, or of the level of a repeat, and how open the place is.
     static func orbits(_ cases: String, _ solved: String) -> String { """
-    // The distance to everything, solved shapes too.
+    // The distance to everything, solved shapes too. Shade wants all of it, not the share a formula's steps go.
     static float anyDistance(float3 p, constant Frame& f, constant Arena& a) {
-        int level = 0, who; float tear; float best = marchAll(p, f, a, who, tear); (void)level;
+        int level = 0, who; float tear; float best = marchAll(p, f, a, who, tear) / f.step; (void)level;
     \(solved)    return best;
     }
     // The distance on a coarse grid, made once a frame for all eyes, in shares of the grid's half width. Good enough for

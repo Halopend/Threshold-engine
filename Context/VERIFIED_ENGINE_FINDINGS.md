@@ -39,6 +39,7 @@ What was measured while building the engine in `Engine/`, in the order it was fo
 - [Where a marched repeat's frame goes (2026-12-26)](#where-a-marched-repeats-frame-goes-2026-12-26)
 - [Collapsing a chain on the CPU (2026-12-26)](#collapsing-a-chain-on-the-cpu-2026-12-26)
 - [Shade from a grid of distances (2026-12-26)](#shade-from-a-grid-of-distances-2026-12-26)
+- [Holes where a formula overstates its distance (2026-12-26)](#holes-where-a-formula-overstates-its-distance-2026-12-26)
 
 ## Entries
 
@@ -770,3 +771,22 @@ Whole frames, both eyes, fastest of 10, alternating. "Changed" is pixels more th
 | Start | **70.3** | 73.2 | 18.5 |
 
 *Start* was a little faster on the Mac and is a little slower here. It ran once, so that may be noise.
+
+### Holes where a formula overstates its distance (2026-12-26)
+
+Seen on the headset: with shared rays some scenes had blocky holes. All 53 scenes that open were drawn with and without, and the ones that differ most also against steps a quarter as long. "Holes" are tiles of 8 × 8 pixels, of 15,872, where most rays went past what is there.
+
+| Scene | Holes, each ray alone | Shared | Shared, shorter steps |
+|---|---|---|---|
+| Add Rotation | 368 | 219 | 0 at 0.65 |
+| Pastel | 234 | 192 | 0 at 0.65 |
+| Rock Steady | 249 | 203 | 6 at 0.65 |
+| Spiky | 354 | 267 | 4 at 0.5 |
+
+- **Sharing is not the cause.** The formula's distance is too long there, so rays jump past surfaces with or without it. Sharing makes whole blocks jump together, which is easier to see.
+- **More care in the blocks alone does not help:** at 0.4 of their steps there are as many holes as with each ray alone.
+- **Shorter steps do.** They cost, milliseconds at 1024 × 992 for one eye with colours: Add Rotation 11.7 to 14.8, Pastel 15.6 to 22.2, Rock Steady 13.8 to 20.4, Spiky 15.1 to 29.6.
+
+**Built, in the viewers:** `StepLength` draws a scene's first view once when it opens, beside one with very short steps, and takes the longest steps that leave at most 10 such tiles. That is under half a second on the Mac, in the background. Only these four scenes are slowed. It looks from the opening view with the saved values, so holes that appear elsewhere, or as values move, are not found. *Clowning Around* jumps on purpose and is left alone.
+
+**Corrected with it:** shade measured the shortened steps and not the distance, so a scene with short steps would have come out darker.

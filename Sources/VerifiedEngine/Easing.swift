@@ -47,8 +47,8 @@ private extension Node {
             to.sliceTurns = eased(from.sliceTurns, to.sliceTurns, share); to.sliceOffset = eased(from.sliceOffset, to.sliceOffset, share); next.content = .polytopeRepeat(to)
         case (.formula(let from), .formula(var to)) where from.function == to.function && from.values.count == to.values.count:
             // From one whole number to another is a count, a switch or a choice, with nothing in between.
-            to.values = zip(from.values, to.values).map { $0 == $0.rounded() && $1 == $1.rounded() ? $1 : eased($0, $1, share) }
-            to.container = eased(from.container, to.container, share); to.step = min(from.step, to.step); next.content = .formula(to)
+            let wanted = to.values; to.values = zip(from.values, to.values).map { $0 == $0.rounded() && $1 == $1.rounded() ? $1 : eased($0, $1, share) }
+            to.container = eased(from.container, to.container, share); if to.values != wanted { to.step = min(from.step, to.step) }; next.content = .formula(to)   // careful until it settles
         default: break
         }
         return next

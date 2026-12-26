@@ -21,7 +21,7 @@ final class Shared: Sendable {
 final class VisionModel {
     @ObservationIgnored let shared = Shared()
     let scenes: [SceneFile]
-    var name = "" { didSet { if name != oldValue { place += 1; changes = .init() }; send() } }
+    var name = "" { didSet { if name != oldValue { place += 1; changes = .init() }; findStep(); send() } }
     var file: SceneFile? { scenes.first { $0.name == name } }
     /// Changes to the scene's own formula.
     var changes = FormulaChanges() { didSet { send() } }
@@ -61,9 +61,20 @@ final class VisionModel {
         send()
     }
 
+    /// The step lengths found so far, by scene.
+    private var steps: [String: Float] = [:]
+    private func findStep() {
+        guard steps[name] == nil, let file, let device = MTLCreateSystemDefaultDevice() else { return }
+        steps[name] = 1; let name = name
+        Task.detached(priority: .utility) {
+            guard let step = try? StepLength.find(file, device: device), step < 1 else { return }
+            await MainActor.run { self.steps[name] = step; if self.name == name { self.send() } }
+        }
+    }
+
     private func send() {
         guard let file else { return }
-        var scene = file.scene(with: changes.values, iterations: changes.iterations); if !paints { scene.palette = nil }
+        var scene = file.scene(with: changes.values, iterations: changes.iterations).stepping(steps[name] ?? 1); if !paints { scene.palette = nil }
         var options = Renderer.Options(sharesRays: sharesRays, castsShadows: castsShadows, isLocked: locks); options.bakesShade = bakesShade
         shared.wanted = .init(scene: scene, eye: file.camera.eye, far: file.camera.far, options: options, place: place, name: name, foveation: Float(foveation))
     }
