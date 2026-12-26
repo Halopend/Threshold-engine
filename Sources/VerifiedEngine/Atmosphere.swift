@@ -45,7 +45,7 @@ extension ShaderLibrary {
     struct PrecomputedLighting { float3 spotLightPosition; float lightIntensity, spotSize, spotWarmth, sunStrength; float3 sunDir; float sunDiffuseScale, specPower; float2 surfaceLighting; };
     struct SurfaceInput {
         float3 position, normal, viewDirection, baseColor; PrecomputedLighting lighting; float time; bool useSceneColors; float3 spotDirection; float spotAttenuation, spotShadow, sunShadow;
-        float3 sunDirection; float trap, colorMix; float3 cameraRight, cameraUp, cameraBack;
+        float3 sunDirection; float trap, colorMix; float3 cameraRight, cameraUp, cameraBack; float openness;
     };
     }
     """
@@ -83,6 +83,7 @@ extension ShaderLibrary {
             x.lighting = { spot, v[3].w, s[0].y, v[4].x, s[0].z, inShape(air, float4(v[2].xyz, 0)) / air[3].y, v[2].w, v[4].y, float2(0) };
             x.spotDirection = to / far; x.spotAttenuation = far * sqrt(far); x.spotShadow = \(surface.readsShadows ? "float(paint.shade.y)" : "1.0f"); x.sunShadow = \(surface.readsShadows ? "float(paint.shade.x)" : "1.0f");
             x.sunDirection = s[0].w > 0 ? s[1].xyz : x.lighting.sunDir; x.trap = float(paint.orbit.x) * float(paint.orbit.x); x.colorMix = v[1].z;
+            x.openness = mix(1.0f, float(paint.orbit.w), v[1].w);
             x.cameraRight = normalize(inShape(air, float4(f.right.xyz, 0))); x.cameraUp = normalize(inShape(air, float4(f.up.xyz, 0))); x.cameraBack = -normalize(inShape(air, float4(f.forward.xyz, 0)));
             return max(\(surface.function)(x, given(air + 4)), 0.0f);
         }

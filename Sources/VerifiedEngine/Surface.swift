@@ -13,6 +13,8 @@ public struct Surface: Sendable, Equatable {
     /// `// @shadows`: it asks for the two lights' shadows. Others save the work.
     public let readsShadows: Bool
     let readsOrbit: Bool
+    /// `input.openness`: how much of the light all around reaches the place. Others save the work.
+    let readsOpenness: Bool
     /// `// @sun x y z`: where the sun is for this file, in the first shape's own space.
     let sun: SIMD3<Float>?
 }
@@ -35,7 +37,7 @@ public struct SurfaceFile: Sendable, Identifiable {
         let function = "surface_" + EffectBody.hash(entry + text), sun = text.firstMatch(of: /(?m)^\s*\/\/\s*@sun\s+(\S+)\s+(\S+)\s+(\S+)/).flatMap { m in
             [m.1, m.2, m.3].compactMap { Float($0) }.count == 3 ? SIMD3(Float(m.1)!, Float(m.2)!, Float(m.3)!) : nil }
         made = Surface(function: function, source: EffectBody.wrapped(text, function: function, entry: entry, input: "SurfaceInput"), values: values,
-                       readsShadows: text.contains(/(?m)^\s*\/\/\s*@shadows\b/), readsOrbit: text.contains(/\.\s*trap\b/), sun: sun.flatMap { simd_length($0) > 1e-6 ? $0 : nil })
+                       readsShadows: text.contains(/(?m)^\s*\/\/\s*@shadows\b/), readsOrbit: text.contains(/\.\s*trap\b/), readsOpenness: text.contains(/\.\s*openness\b/), sun: sun.flatMap { simd_length($0) > 1e-6 ? $0 : nil })
     }
     public init(contentsOf url: URL) throws { try self.init(data: Data(contentsOf: url)) }
 

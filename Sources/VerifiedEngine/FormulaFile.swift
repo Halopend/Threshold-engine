@@ -35,6 +35,7 @@ public struct FormulaFile: Sendable, Identifiable {
     let tears: Bool
     /// The function a distance comes from, in the file's own source.
     let entry: String, source: String
+    private let function: String, program: String
     /// Whether the file also says what to colour by.
     let gathers: Bool
 
@@ -56,27 +57,17 @@ public struct FormulaFile: Sendable, Identifiable {
         source = (needed.map(\.source) + [text]).joined(separator: "\n")
         notes = [("THRESHOLD_CUSTOM_NORMAL_GRADIENT", "It brings its own shading direction. This engine measures the direction instead.")].filter { text.contains("#define " + $0.0) }.map(\.1)
         tears = text.contains("#define THRESHOLD_CUSTOM_RADIAL_REPEAT")
+        (function, program) = Self.program(source, entry: self.entry, gathers: gathers, tears: tears)
         parameters = body.parameters(declaredIn: text); designations = EffectBody.designations(in: text)
     }
 
     public init(contentsOf url: URL, helpers: [FormulaFile] = []) throws { try self.init(data: Data(contentsOf: url), helpers: helpers) }
 
-    private static func defines(_ name: String, in text: String) -> Bool { text.firstMatch(of: try! Regex("\\bfloat\\s+\(name)\\s*\\(")) != nil }
-
-    /// A shape from this file. All of these are values: changing one never compiles.
-    /// - Parameters:
-    ///   - values: by parameter index. One left out takes its default.
-    ///   - turn: applied on every pass of the formula's loop, for formulas that use it.
-    ///   - container: the ball the shape is cut to. Many of these fractals go on forever.
-    ///   - step: how much of the formula's distance to move. Below 1 is slower and misses less.
-    public func formula(_ values: [Int: Float] = [:], iterations: Int? = nil, turn: simd_quatf? = nil, container: Float = 2, step: Float = 1) -> Formula {
-        var slots = [Float](repeating: 0, count: 16)
-        for p in parameters { slots[p.index] = values[p.index] ?? p.initial }
-        for (index, value) in values where slots.indices.contains(index) { slots[index] = value }
-        let m = simd_float3x3(turn ?? simd_quatf(angle: 0, axis: SIMD3(0, 1, 0)))
+    /// The name of its function in the engine, and the source of that function. Made once: a scene asks for its formula every frame.
+    private static func program(_ source: String, entry: String, gathers: Bool, tears: Bool) -> (String, String) {
         // Named after its source, so two files never clash and the same file is compiled once.
         let name = "formula_" + EffectBody.hash(entry + source)
-        return Formula(function: name, source: """
+        return (name, """
         namespace \(name)_file {
         using namespace formula_support;
         \(source)
@@ -107,8 +98,24 @@ public struct FormulaFile: Sendable, Identifiable {
             return float3(sqrt(saturate(o.trap)), float(o.trapIteration) / float(max(o.iterationsUsed, 1)), atan2(o.trapPosition.y, o.trapPosition.x) * 0.15915494f + 0.5f);
         }
         """ : "")
-        """, values: [Float(iterations ?? self.iterations)] + slots + (0..<3).flatMap { [m[$0].x, m[$0].y, m[$0].z] } + [turn == nil ? 0 : 1],
-        container: container, isCut: true, step: step, prelude: Self.support, orbit: gathers ? name + "_orbit" : nil, tear: tears ? "\(name)_file::\(name)_edge" : nil)
+        """)
+    }
+
+    private static func defines(_ name: String, in text: String) -> Bool { text.firstMatch(of: try! Regex("\\bfloat\\s+\(name)\\s*\\(")) != nil }
+
+    /// A shape from this file. All of these are values: changing one never compiles.
+    /// - Parameters:
+    ///   - values: by parameter index. One left out takes its default.
+    ///   - turn: applied on every pass of the formula's loop, for formulas that use it.
+    ///   - container: the ball the shape is cut to. Many of these fractals go on forever.
+    ///   - step: how much of the formula's distance to move. Below 1 is slower and misses less.
+    public func formula(_ values: [Int: Float] = [:], iterations: Int? = nil, turn: simd_quatf? = nil, container: Float = 2, step: Float = 1) -> Formula {
+        var slots = [Float](repeating: 0, count: 16)
+        for p in parameters { slots[p.index] = values[p.index] ?? p.initial }
+        for (index, value) in values where slots.indices.contains(index) { slots[index] = value }
+        let m = simd_float3x3(turn ?? simd_quatf(angle: 0, axis: SIMD3(0, 1, 0)))
+        return Formula(function: function, source: program, values: [Float(iterations ?? self.iterations)] + slots + (0..<3).flatMap { [m[$0].x, m[$0].y, m[$0].z] } + [turn == nil ? 0 : 1],
+        container: container, isCut: true, step: step, prelude: Self.support, orbit: gathers ? function + "_orbit" : nil, tear: tears ? "\(function)_file::\(function)_edge" : nil)
     }
 
     /// What the format promises a formula: its parameters, and the helpers every formula could call.
