@@ -16,7 +16,7 @@ final class Sharpness: Sendable {
     }
     private let state = Mutex((Seen(), Float(0)))
     var seen: Seen { state.withLock { $0.0 } }
-    /// From 0 to 1. 0 until the display has said what it would choose.
+    /// From 0 to 1. 0 leaves it alone.
     var quality: Float { get { state.withLock { $0.1 } } set { state.withLock { $0.1 = newValue } } }
     func reset() { state.withLock { $0.0 = Seen() } }
     /// `view` with the display's own pixels.

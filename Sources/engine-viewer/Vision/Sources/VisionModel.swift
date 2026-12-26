@@ -28,7 +28,7 @@ final class VisionModel {
     var castsShadows = true { didSet { send() } }
     var sharesRays = true { didSet { send() } }
     var bakesShade = true { didSet { send() } }
-    var fillsIn = true { didSet { send() } }
+    var fillsIn = false { didSet { send() } }
     var locks = false { didSet { send() } }
     /// The scene's own colours, or plain ones.
     var paints = true { didSet { send() } }

@@ -27,15 +27,15 @@ struct Layer: CompositorLayerConfiguration {
         configuration.depthFormat = .depth32Float
         configuration.colorFormat = .bgra8Unorm_srgb
         configuration.isFoveationEnabled = capabilities.supportsFoveation
-        // Room for the best there is. The slider sets what is used, and the display starts with its own choice.
-        if configuration.isFoveationEnabled { usual = capabilities.defaultRenderQuality.rawValue; configuration.maxRenderQuality = .init(1); if Sharpness.shared.quality == 0 { Sharpness.shared.quality = usual } }
+        // The most stays what the display chooses by itself, so nothing changes until the slider is moved.
+        usual = capabilities.defaultRenderQuality.rawValue
         configuration.layout = capabilities.supportedLayouts(options: []).contains(.layered) ? .layered : .dedicated
     }
 }
 
 struct ControlView: View {
     @Bindable var model: VisionModel
-    @State private var quality = 0.5
+    @State private var quality = 1.0
     @Environment(\.openImmersiveSpace) private var open
     @Environment(\.dismissImmersiveSpace) private var dismiss
 
@@ -55,8 +55,8 @@ struct ControlView: View {
                 Toggle("Baked shade", isOn: $model.bakesShade)
                 Toggle("Fewer pixels", isOn: $model.fillsIn)
                 Toggle("Lock the shape", isOn: $model.locks)
-                LabeledContent("Render quality") { Slider(value: $quality, in: 0.1...1).onChange(of: quality) { Sharpness.shared.quality = Float(quality) }.disabled(!model.isInside) }
-                Text(String(format: "%.0f%%. The display would choose %.0f%%.", quality * 100, usual * 100)).font(.callout).foregroundStyle(.secondary)
+                LabeledContent("Render quality") { Slider(value: $quality, in: 0.2...1).onChange(of: quality) { Sharpness.shared.quality = quality < 1 || Sharpness.shared.quality > 0 ? Float(quality) * usual : 0 }.disabled(!model.isInside) }
+                Text(String(format: "%.0f%% of what the display chooses.", quality * 100)).font(.callout).foregroundStyle(.secondary)
                 LabeledContent("Foveation") { Slider(value: $model.foveation, in: 0...10) }
             }
             Section("Speed test") {
@@ -84,7 +84,7 @@ struct ControlView: View {
                 }.monospacedDigit()
             }
         }
-        .onChange(of: model.isInside) { if model.isInside { quality = Double(Sharpness.shared.quality) } }
+        .onChange(of: model.isInside) { if model.isInside { quality = 1 } }
         .task { if CommandLine.arguments.contains("--speed-test") { model.time() }; if CommandLine.arguments.contains("--enter") { await toggle() } }
     }
 
