@@ -562,8 +562,8 @@ struct EngineTests {
     /// One of the app's own shape: two in a row, a value of its own, and nothing it may not do.
     @Test("Atmospheres stack in order, cost the shape no compile, and only a glow makes rays count what they pass")
     func stackedAtmospheres() throws {
-        func file(_ body: String) throws -> AtmosphereFile {
-            let source = "// @param 0 \"Amount\" default=0.5 min=0 max=1\\nfloat3 Atmosphere_T(AtmosphereInput input, FormulaParams fp) { \(body) }".replacing("\"", with: "\\\"").replacing("\\\\n", with: "\\n")
+        func file(_ body: String, graded: Bool = false) throws -> AtmosphereFile {
+            let source = "\(graded ? "// @graded\\n" : "")// @param 0 \"Amount\" default=0.5 min=0 max=1\\nfloat3 Atmosphere_T(AtmosphereInput input, FormulaParams fp) { \(body) }".replacing("\"", with: "\\\"").replacing("\\\\n", with: "\\n")
             return try AtmosphereFile(data: Data("{\"threshfx\": 2, \"effect\": {\"kind\": \"atmosphere\", \"id\": \"t\", \"name\": \"T\", \"entry\": \"Atmosphere_T\", \"source\": \"\(source)\"}}".utf8))
         }
         let add = try file("return input.color + fp.params[0];"), halve = try file("return input.color * 0.5f;")
@@ -578,10 +578,15 @@ struct EngineTests {
         #expect(try abs(corner([add.atmosphere()]) - 0.5) < 0.01); #expect(try abs(corner([add.atmosphere([0: 0.8]), halve.atmosphere()]) - 0.4) < 0.01); #expect(try abs(corner([halve.atmosphere(), add.atmosphere([0: 0.8])]) - 0.8) < 0.01)
         #expect(try abs(corner([add.atmosphere([0: 0.2]), add.atmosphere([0: 0.3])]) - 0.5) < 0.01, "the same file twice")
         #expect(renderer.geometryCompiles == 1)
+        // Red light in a picture without saturation: grey if it is graded with the rest, red if it goes over it, wherever it is listed.
+        var plain = scene; plain.palette = Palette(); plain.palette?.stops = [SIMD4(1, 1, 1, 0)]; plain.palette?.saturation = 0
+        func first(_ all: [Atmosphere]) throws -> SIMD4<UInt8> { plain.atmospheres = all; try renderer.render(plain, camera: camera, width: 64, height: 64); return renderer.picture.contents().load(as: SIMD4<UInt8>.self) }
+        let red = "return input.color + float3(0.5f, 0, 0);", under = try first([file(red).atmosphere()]), over = try first([file(red, graded: true).atmosphere(), halve.atmosphere()])
+        #expect(under.x == under.y); #expect(over.x > 180 && over.y < 20, "\(over)")
         let glow = Self.atmospheres[1], side = 1024; #expect(glow.atmosphere().readsPassing && !Self.atmospheres[0].atmosphere().readsPassing)
 var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = .zero; ball.atmospheres = [halve.atmosphere()]; let marched = Renderer.Options(strategy: .marched), seen = Camera(eye: SIMD3(0, 0, 4))
-        try renderer.render(ball, camera: seen, width: side, height: side, options: marched); #expect(renderer.geometryCompiles == 2)
-        ball.atmospheres = [glow.atmosphere([0: 2])]; try renderer.render(ball, camera: seen, width: side, height: side, options: marched); #expect(renderer.geometryCompiles == 3)
+        try renderer.render(ball, camera: seen, width: side, height: side, options: marched); let before = renderer.geometryCompiles
+        ball.atmospheres = [glow.atmosphere([0: 2])]; try renderer.render(ball, camera: seen, width: side, height: side, options: marched); #expect(renderer.geometryCompiles == before + 1)
         let lit = UnsafeBufferPointer(start: renderer.picture.contents().assumingMemoryBound(to: SIMD4<UInt8>.self), count: side * side), nearby = zip(lit, UnsafeBufferPointer(start: renderer.records.contents().assumingMemoryBound(to: Record.self), count: side * side)).count { $1.owner == Record.nothing && $0.x > 8 }
         #expect(lit[0].x < 8, "but not in the open")
         #expect(nearby > 0, "a halo where rays only passed by")

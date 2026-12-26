@@ -2,7 +2,7 @@ import Foundation
 import simd
 
 /// What lies between the eye and a surface: fog, a glow, a tint by depth. Each takes the colour so far and gives the next, so
-/// a scene can have any number, in order. They run in the look pass, before the grade, and never touch the shape.
+/// a scene can have any number, in order. They run in the look pass, before the grade or in the middle of it, and never touch the shape.
 /// Which files there are, and their order, is structure. Their values are not.
 public struct Atmosphere: Sendable, Equatable {
     let function: String, source: String
@@ -10,6 +10,9 @@ public struct Atmosphere: Sendable, Equatable {
     public var values: [Float]
     /// Whether it asks how close the ray passed to surfaces on its way, which the march then has to keep count of.
     public let readsPassing: Bool
+    /// `// @graded`: it goes over the colours after their saturation and contrast, and after all atmospheres that do not. Light that is
+    /// added then keeps the tint its file gives it.
+    let followsGrade: Bool
 }
 
 /// An atmosphere from a `.threshfx` file, written as for the app: `float3 Atmosphere_X(AtmosphereInput, FormulaParams)`.
@@ -26,7 +29,8 @@ public struct AtmosphereFile: Sendable, Identifiable {
         id = body.id; name = body.name; author = body.author; parameters = body.parameters(declaredIn: text); designations = EffectBody.designations(in: text)
         var values = [Float](repeating: 0, count: 16); for p in parameters { values[p.index] = p.initial }
         let function = "atmosphere_" + EffectBody.hash(entry + text)
-        made = Atmosphere(function: function, source: EffectBody.wrapped(text, function: function, entry: entry, input: "AtmosphereInput"), values: values, readsPassing: text.contains(/\.\s*(glow|steps)\b/))
+        made = Atmosphere(function: function, source: EffectBody.wrapped(text, function: function, entry: entry, input: "AtmosphereInput"), values: values, readsPassing: text.contains(/\.\s*(glow|steps)\b/),
+                          followsGrade: text.contains(/(?m)^\s*\/\/\s*@graded\b/))
     }
     public init(contentsOf url: URL) throws { try self.init(data: Data(contentsOf: url)) }
 
@@ -66,11 +70,20 @@ extension ShaderLibrary {
             formula_support::FormulaParams fp; for (int i = 0; i < 16; ++i) fp.params[i] = v[i / 4][i % 4];
             fp.rotMatrix1 = fp.rotMatrix2 = float3x3(1.0f); fp.rotationFlags = 0; return fp;
         }
-        static float3 throughAir(float3 c, Record r, float3 rd, float2 passing, constant Frame& f, constant float4* air) {
+        static formula_support::AtmosphereInput between(float3 c, Record r, float3 rd, float2 passing, constant Frame& f, constant float4* air) {
             formula_support::AtmosphereInput x;
             x.color = c; x.rayOrigin = inShape(air, float4(f.eye.xyz, 1)); x.rayDirection = normalize(inShape(air, float4(rd, 0)));
-            x.hit = r.owner != kNothing; x.distance = x.hit ? r.t * air[3].y : 1000.0f; x.time = air[3].x; x.glow = passing.x; x.steps = passing.y;
-        \(all.enumerated().map { k, a in "    x.color = max(\(a.function)(x, given(air + \(first + 4 * k))), 0.0f);" }.joined(separator: "\n"))
+            x.hit = r.owner != kNothing; x.distance = x.hit ? r.t * air[3].y : 1000.0f; x.time = air[3].x; x.glow = passing.x; x.steps = passing.y; return x;
+        }
+        static float3 throughAir(float3 c, Record r, float3 rd, float2 passing, constant Frame& f, constant float4* air) {
+            formula_support::AtmosphereInput x = between(c, r, rd, passing, f, air);
+        \(all.enumerated().filter { !$1.followsGrade }.map { k, a in "    x.color = max(\(a.function)(x, given(air + \(first + 4 * k))), 0.0f);" }.joined(separator: "\n"))
+            return x.color;
+        }
+        // The same for those that go over the graded colours, which may be below 0 here.
+        static float3 overGrade(float3 c, Record r, float3 rd, float2 passing, constant Frame& f, constant float4* air) {
+            formula_support::AtmosphereInput x = between(c, r, rd, passing, f, air);
+        \(all.enumerated().filter { $1.followsGrade }.map { k, a in "    x.color = \(a.function)(x, given(air + \(first + 4 * k)));" }.joined(separator: "\n"))
             return x.color;
         }
         \(surface.map { surface in """

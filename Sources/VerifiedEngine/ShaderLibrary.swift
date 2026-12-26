@@ -836,8 +836,8 @@ enum ShaderLibrary {
                     float tear = 1e9f, e = marchRest(eye + t * rd, f, a, who, tear);
                     if (e < f.hitSize * pixel * t * f.step) { landed = true; break; }
     #if PASSING
-                    const float near = 0.0008f * t + 0.0005f * f.unit, touch = max(near, kPixels * pixel * t), counted = max(kNear - e / f.unit, 0.0f);
-                    passing += counted * min(e / touch, 1.0f); before += counted * smoothstep(near, 2.0f * near, e); ++taken;
+                    const float near = 0.0008f * t, touch = max(near + 0.0005f * f.unit, kPixels * pixel * t), counted = max(kNear - e / f.unit, 0.0f);
+                    passing += counted * min(e / touch, 1.0f); before += e > near ? counted : 0.0f; ++taken;
     #endif
                     t += kTears ? min(e, tear + 0.25f * pixel * t + 1e-5f) : e;   // to the tear, and just across (step_to_cut)
                 }
@@ -935,6 +935,7 @@ enum ShaderLibrary {
     #define AIR_TAKEN , float2 passing, constant float4* air
     #define AIR_GIVEN , passing, air
     #define THROUGH_AIR(C) C = throughAir(C, r, rd, passing, f, air);
+    #define OVER_GRADE(C) C = overGrade(C, r, rd, passing, f, air);
     #if PASSING
     #define AIR_BUFFERS , constant float4* air [[buffer(8)]], device const half2* passed [[buffer(9)]]
     #define AIR_READ const float2 passing = float2(passed[id.y * f.size.x + id.x]);
@@ -946,6 +947,7 @@ enum ShaderLibrary {
     #define AIR_TAKEN
     #define AIR_GIVEN
     #define THROUGH_AIR(C)
+    #define OVER_GRADE(C)
     #define AIR_BUFFERS
     #define AIR_READ
     #endif
@@ -976,6 +978,7 @@ enum ShaderLibrary {
             c = mix(c, saturate(float3(y.x + 0.956f * i + 0.621f * q, y.x - 0.272f * i - 0.647f * q, y.x - 1.106f * i + 1.703f * q)), v[4].w);
         }
         c = mix(float3(dot(c, float3(0.2126f, 0.7152f, 0.0722f))), c, v[6].x); c = (c - 0.5f) * v[6].y + 0.5f;
+        OVER_GRADE(c)
         if (v[5].w > 1e-3f) {
             const float light = dot(c, float3(0.299f, 0.587f, 0.114f)), from = mix(0.52f, 0.22f, v[5].w);
             float amount = smoothstep(from - 0.18f, from + 0.18f, light) * (0.18f + 1.25f * v[5].w);
@@ -1016,7 +1019,7 @@ enum ShaderLibrary {
             const float4 whole = colors[r.owner & 0xffffff]; const float3 own = whole.w > 0 ? colors[uint(whole.w) + (r.owner >> 24)].rgb : whole.rgb;
             c = own * (look.ambient * (0.65f + 0.35f * n.y) * (0.5f + look.sky.rgb) + (1.0f - look.ambient) * r.light);
         }
-        { const float3 rd = aim(id, 1, f, edges).rd; (void)rd; THROUGH_AIR(c) }
+        { const float3 rd = aim(id, 1, f, edges).rd; (void)rd; THROUGH_AIR(c) OVER_GRADE(c) }
         out[id.y * f.size.x + id.x] = uchar4(uchar3(encoded(left * saturate(c)) * 255.0f + 0.5f), alpha);
     }
     // Where a ray found nothing the depth is as far as can be but not 0: a headset takes 0 for a pixel nobody drew.

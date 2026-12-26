@@ -803,5 +803,6 @@ Compared with the app at 768 x 768 on the development Mac. Differences are the m
 Against the app at 500 x 500, with its finest hits. Mean difference of 255: *Syncope* 6.6, *Goop Again* 8.8, *Disguise* 6.8, *Spirit Ball* 0.02.
 
 - **The app's Mandelbox is drawn towards a ball in every pass** without counting how much that stretches. The surface is kept where the app has it, and the step counts the stretch.
-- **Zoomed-in scenes with a strong glow come out too bright.** In *Box* and *Pastel* everything is nearer than the distance at which glow starts, and this engine takes more, shorter steps there than the app. Not solved.
+- **Glow has to be added after saturation and contrast, as in the app.** Added before, *Box* and *Pastel* came out white. Both engines take about as many steps there, 23 and 25, so the count was not the cause: a strong glow goes far past white, where the app's vibrance turns the colours around, and saturating it first ends somewhere else. An atmosphere file can now ask for it with `// @graded`. *Box* went from a difference of 70 to 34, and to 26 at 1400 pixels, *Pastel* from 69 to 24. *Flowers* has 29, where it had 25.
+- **Which steps count as touching** depends on distance alone now. A fixed part of 0.0005 of the shape's units left out far too many steps in a scene that is zoomed in.
 - **Reading a formula's source every frame** cost most of the time spent on the CPU in a debug build. It is read once now.
