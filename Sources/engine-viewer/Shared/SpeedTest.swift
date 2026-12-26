@@ -20,11 +20,11 @@ enum SpeedTest {
         for name in scenes {
             guard let file = files.first(where: { $0.name == name }) else { row(Row(id: name, problem: "not found")); continue }
             do {
-                let step = try StepLength.find(file, device: device) ?? 1, renderer = try Renderer(device: device); renderer.keepsFrames = false
+                let renderer = try Renderer(device: device); renderer.keepsFrames = false
                 func time(shadows: Bool = true, share: Int = 1, grid: Bool = true) throws -> Double {
                     var times: [Double] = [], options = Renderer.Options(castsShadows: shadows); options.bakesShade = grid
                     for i in 0..<20 {
-                        var scene = file.scene.stepping(step); for k in scene.nodes.indices { scene.nodes[k].placement.scale *= 1 + 0.01 * sin(Float(i) * 0.7) }
+                        var scene = file.scene; for k in scene.nodes.indices { scene.nodes[k].placement.scale *= 1 + 0.01 * sin(Float(i) * 0.7) }
                         let views = [Float(-0.032), 0.032].map { side in
                             var camera = file.camera; camera.fieldOfView = 1.6; camera.eye.x += side; camera.target.x += side
                             var view = EyeView(camera, width: size.x / share, height: size.y / share); view.viewer = file.camera.eye; return view

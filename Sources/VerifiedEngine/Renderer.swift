@@ -74,8 +74,7 @@ public final class Renderer {
     private struct FrameKey: Equatable { let source: String, arena: [Float], frame: [UInt8], columns: [Float], rows: [Float], sharesRays: Bool, sharesShadows: Bool }
     /// What is kept for each eye.
     private struct Eye {
-        /// The size there is room for, and the size in use.
-        var room = SIMD2<Int>(), width = 0, height = 0, key: FrameKey?, columns: [Float] = [], rows: [Float] = []
+        var width = 0, height = 0, key: FrameKey?, columns: [Float] = [], rows: [Float] = []
         var records: MTLBuffer!, picture: MTLBuffer!, edges: MTLBuffer!, blocks: [MTLBuffer] = [], orbits: MTLBuffer!
     }
     private var eyes = [Eye()]
@@ -121,10 +120,8 @@ public final class Renderer {
 
     private func fit(_ i: Int, to view: EyeView) {
         let w = view.width, h = view.height
-        if w <= eyes[i].room.x, h <= eyes[i].room.y {   // a headset easing to another quality changes size every frame
-            if eyes[i].width != w || eyes[i].height != h { eyes[i].width = w; eyes[i].height = h; eyes[i].key = nil }
-        } else {
-            eyes[i] = Eye(room: SIMD2(w, h), width: w, height: h, records: device.makeBuffer(length: w * h * MemoryLayout<Record>.stride, options: .storageModeShared), picture: device.makeBuffer(length: w * h * 4, options: .storageModeShared),
+        if eyes[i].width != w || eyes[i].height != h {
+            eyes[i] = Eye(width: w, height: h, records: device.makeBuffer(length: w * h * MemoryLayout<Record>.stride, options: .storageModeShared), picture: device.makeBuffer(length: w * h * 4, options: .storageModeShared),
                           blocks: Self.blockSizes.map { device.makeBuffer(length: ((w + Int($0) - 1) / Int($0)) * ((h + Int($0) - 1) / Int($0)) * 4, options: .storageModePrivate)! }, orbits: device.makeBuffer(length: w * h * 16, options: .storageModeShared))
         }
         if eyes[i].columns != view.columns || eyes[i].rows != view.rows {   // a new buffer: the GPU may still read the last one

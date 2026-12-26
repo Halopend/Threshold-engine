@@ -18,7 +18,6 @@
 		C557583818C7CF773600C312 /* Examples in Resources */ = {isa = PBXBuildFile; fileRef = 3C7DA2E2AF170CA0688D6160 /* Examples */; };
 		C722DC96D21592775D8E6AF3 /* FrameLoop.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8113E9C825CEA5084E24EA69 /* FrameLoop.swift */; };
 		D11FD5FE5909736E69578335 /* FrameReadout.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6DFF0DE4303DB8AA13E9197 /* FrameReadout.swift */; };
-		F732A448F014C3E03CF29AA2 /* StepLength.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67021AC99CB8A392CFBE638F /* StepLength.swift */; };
 		F85C2A1ACD26D51A89F859D5 /* SpeedTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5DAD68293227B048A038F0E /* SpeedTest.swift */; };
 /* End PBXBuildFile section */
 
@@ -26,7 +25,6 @@
 		183C2CBD3938C5E0B08623C3 /* Momentum.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Momentum.swift; sourceTree = "<group>"; };
 		3C7DA2E2AF170CA0688D6160 /* Examples */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Examples; path = ../../../../Threshold/Examples; sourceTree = SOURCE_ROOT; };
 		51F7AFCA216BE72A3A5E426D /* EngineVision.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = EngineVision.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		67021AC99CB8A392CFBE638F /* StepLength.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StepLength.swift; sourceTree = "<group>"; };
 		7B2543C427D7D59ACA72900F /* VisionModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionModel.swift; sourceTree = "<group>"; };
 		8113E9C825CEA5084E24EA69 /* FrameLoop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameLoop.swift; sourceTree = "<group>"; };
 		8F40CF4EBD938CA89FD6EFFE /* Scenes */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Scenes; path = ../../../Scenes; sourceTree = SOURCE_ROOT; };
@@ -86,7 +84,6 @@
 				D72279DB016D15669FF2B57F /* FormulaRows.swift */,
 				B6DFF0DE4303DB8AA13E9197 /* FrameReadout.swift */,
 				F5DAD68293227B048A038F0E /* SpeedTest.swift */,
-				67021AC99CB8A392CFBE638F /* StepLength.swift */,
 			);
 			name = Shared;
 			path = ../Shared;
@@ -189,7 +186,6 @@
 				5F04BAF0D4FBA7C7E199F7E2 /* Hands.swift in Sources */,
 				A0751E68EF9F707F732A23D0 /* Momentum.swift in Sources */,
 				F85C2A1ACD26D51A89F859D5 /* SpeedTest.swift in Sources */,
-				F732A448F014C3E03CF29AA2 /* StepLength.swift in Sources */,
 				03E643775BF3D774D8EAC9D9 /* VisionModel.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -22,7 +22,7 @@ final class ViewerModel {
     var stage = CommandLine.arguments.contains("--polytopes") ? Stage.polytopes : CommandLine.arguments.contains("--formulas") ? .formulas : CommandLine.arguments.contains("--scenes") ? .scenes : .overview
     // A scene of the app
     var sceneFiles: [SceneFile] = []
-    var sceneName = "" { didSet { if sceneName != oldValue { findStep(); resetCamera(); transformAmounts = [:]; offTransforms = []; sceneChanges = .init(); sceneLooks = [:]; if CommandLine.arguments.contains("--pulse") { pulseEvery(&sceneLooks, sceneLevels) } } } }
+    var sceneName = "" { didSet { if sceneName != oldValue { resetCamera(); transformAmounts = [:]; offTransforms = []; sceneChanges = .init(); sceneLooks = [:]; if CommandLine.arguments.contains("--pulse") { pulseEvery(&sceneLooks, sceneLevels) } } } }
     var clears = true
     /// The scene's own colours and lights, or the viewer's.
     var paints = true
@@ -32,16 +32,6 @@ final class ViewerModel {
     /// Changes to the scene's own formula.
     var sceneChanges = FormulaChanges()
     var sceneProblem: String?
-    /// The step lengths found so far, by scene.
-    private var steps: [String: Float] = [:]
-    private func findStep() {
-        guard steps[sceneName] == nil, let file = sceneFile, let device = MTLCreateSystemDefaultDevice() else { return }
-        steps[sceneName] = 1; let name = sceneName
-        Task.detached(priority: .utility) {
-            guard let step = try? StepLength.find(file, device: device), step < 1 else { return }
-            await MainActor.run { self.steps[name] = step }
-        }
-    }
     var sceneFile: SceneFile? { sceneFiles.first { $0.name == sceneName } }
     /// In a scene the viewer stands inside: drag to look around, scroll to move.
     var look = SIMD2<Double>()
@@ -208,7 +198,7 @@ final class ViewerModel {
             node.placement = Placement(position: SIMD3(0, 0, -1.5), scale: 0.3); node.color = linear(boxColor); nodes.append(node)
         }
         if stage == .scenes, let file = sceneFile {
-            nodes = file.scene(with: sceneChanges.values, iterations: sceneChanges.iterations).stepping(steps[sceneName] ?? 1).nodes
+            nodes = file.scene(with: sceneChanges.values, iterations: sceneChanges.iterations).nodes
             for i in nodes.indices { dress(&nodes[i], sceneLooks); nodes[i].transforms = nodes[i].transforms.enumerated().compactMap { k, t in
                 guard !offTransforms.contains(k) else { return nil }
                 return Transform(t.map, amount: transformAmounts[k] ?? t.amount)

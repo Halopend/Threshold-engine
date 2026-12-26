@@ -19,24 +19,17 @@ struct EngineVisionApp: App {
     }
 }
 
-/// What the display would choose by itself.
-nonisolated(unsafe) var usual: Float = 0.5
-
 struct Layer: CompositorLayerConfiguration {
     func makeConfiguration(capabilities: LayerRenderer.Capabilities, configuration: inout LayerRenderer.Configuration) {
         configuration.depthFormat = .depth32Float
         configuration.colorFormat = .bgra8Unorm_srgb
         configuration.isFoveationEnabled = capabilities.supportsFoveation
-        // The most is what the display chooses by itself, so nothing changes until the slider is moved. It has to be named:
-        // a layer without one stops the app when its quality is set.
-        usual = capabilities.defaultRenderQuality.rawValue; if configuration.isFoveationEnabled { configuration.maxRenderQuality = capabilities.defaultRenderQuality }
         configuration.layout = capabilities.supportedLayouts(options: []).contains(.layered) ? .layered : .dedicated
     }
 }
 
 struct ControlView: View {
     @Bindable var model: VisionModel
-    @State private var quality = 1.0
     @Environment(\.openImmersiveSpace) private var open
     @Environment(\.dismissImmersiveSpace) private var dismiss
 
@@ -55,25 +48,12 @@ struct ControlView: View {
                 Toggle("Share rays", isOn: $model.sharesRays)
                 Toggle("Baked shade", isOn: $model.bakesShade)
                 Toggle("Lock the shape", isOn: $model.locks)
-                LabeledContent("Render quality") { Slider(value: $quality, in: 0.2...1).onChange(of: quality) { Sharpness.shared.quality = quality < 1 || Sharpness.shared.quality > 0 ? Float(quality) * usual : 0 }.disabled(!model.isInside) }
-                Text(String(format: "%.0f%% of what the display chooses.", quality * 100)).font(.callout).foregroundStyle(.secondary)
                 LabeledContent("Foveation") { Slider(value: $model.foveation, in: 0...10) }
             }
             Section("Speed test") {
                 Button(model.isTiming ? "Timing…" : "Time the Must-Have Scenes") { model.time() }.disabled(model.isTiming || model.isInside)
                 ForEach(model.timings) { row in LabeledContent(row.id, value: row.whole.map { String(format: "%.1f ms", $0) } ?? row.problem ?? "") }
                 Text(String(format: "Both eyes, from fixed views. The goal is %.1f ms. Leave the scene first.", SpeedTest.goal)).font(.callout).foregroundStyle(.secondary)
-            }
-            Section("Does the sharp area follow your eyes?") {
-                TimelineView(.periodic(from: .now, by: 0.2)) { _ in
-                    let s = Sharpness.shared.seen
-                    if let now = s.now {
-                        LabeledContent("Sharpest at", value: String(format: "%.1f° across, %.1f° up", now.x, now.y))
-                        LabeledContent("Has moved", value: String(format: "%.1f° across, %.1f° up", s.moved.x, s.moved.y))
-                    } else { Text("Enter a scene first.") }
-                }.monospacedDigit()
-                Button("Start Again") { Sharpness.shared.reset() }
-                Text("In a scene, tap Start Again, hold your head still and look far left, right, up and down. If the numbers stay near 0, it does not follow them.").font(.callout).foregroundStyle(.secondary)
             }
             Section("Last frames") {
                 TimelineView(.periodic(from: .now, by: 0.5)) { _ in
@@ -84,7 +64,6 @@ struct ControlView: View {
                 }.monospacedDigit()
             }
         }
-        .onChange(of: model.isInside) { if model.isInside { quality = 1 } }
         .task { if CommandLine.arguments.contains("--speed-test") { model.time() }; if CommandLine.arguments.contains("--enter") { await toggle() } }
     }
 

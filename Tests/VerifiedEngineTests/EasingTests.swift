@@ -27,20 +27,5 @@ struct EasingTests {
         // A count jumps. A number between glides.
         func formula(_ v: [Float]) -> Scene { node.content = .formula(Formula(function: "f", source: "", values: v, container: 1)); return Scene(nodes: [node]) }
         if case .formula(let f) = formula([4, 0.5]).moved(toward: formula([8, 1.5]), share: 0.5).nodes[0].content { #expect(f.values == [8, 1]) }
-        // Steps are the shorter of the two until the values have settled, and then what was asked for.
-        func stepped(_ v: Float, _ step: Float) -> Scene { node.content = .formula(Formula(function: "f", source: "", values: [v], container: 1, step: step)); return Scene(nodes: [node]) }
-        func step(_ s: Scene) -> Float { if case .formula(let f) = s.nodes[0].content { f.step } else { 0 } }
-        #expect(step(stepped(0.5, 0.65).moved(toward: stepped(1.5, 1), share: 0.5)) == 0.65); #expect(step(stepped(1.5, 0.65).moved(toward: stepped(1.5, 1), share: 0.5)) == 1)
-    }
-}
-
-@Suite("Sizes", .serialized)
-struct SizeTests {
-    @Test("A smaller picture in the room of a larger one is the same as in its own")
-    func smaller() throws {
-        let device = MTLCreateSystemDefaultDevice()!, kept = try Renderer(device: device), new = try Renderer(device: device)
-        let scene = Scene(nodes: [Node(.formula(.mandelbox(iterations: 6)), placement: Placement(scale: 0.3))]), camera = Camera(eye: SIMD3(2.4, 1.9, 4.2))
-        func picture(_ r: Renderer, _ w: Int, _ h: Int) throws -> [UInt8] { try r.render(scene, camera: camera, width: w, height: h); return Array(UnsafeBufferPointer(start: r.picture.contents().assumingMemoryBound(to: UInt8.self), count: w * h * 4)) }
-        for (w, h) in [(320, 240), (250, 239), (120, 90), (320, 200), (330, 100), (200, 240)] { #expect(try picture(kept, w, h) == picture(new, w, h) && picture(Renderer(device: device), w, h) == picture(kept, w, h)) }
     }
 }
