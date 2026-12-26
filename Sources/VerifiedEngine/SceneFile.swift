@@ -54,7 +54,7 @@ public struct SceneFile: Sendable {
             struct Mobius: Decodable { var inverts: Bool?, limitsStretch: Bool?, scale: Float?, radius: Float?, centre: [Float]?, move: [Float]?, rotationAxis: [Float]?, rotationDegrees: Float? }
             struct Switch: Decodable { var enabled: Bool? }
             struct Reference: Decodable { var name: String? }
-            struct State: Decodable { var geometry: Geometry? }
+            struct State: Decodable { struct Color: Decodable { var vignetteStrength: Float? }; var geometry: Geometry?, color: Color? }
             struct Geometry: Decodable { var primitiveRepeats: [SceneCopies]?, scenePrimitives: [Anything]? }
             var name: String, fractalType: String, fractalIterations: Float, fractalScale: Float?, formulaParamValues: [Float]?, embeddedFormula: Reference?
             var position: [Float], scale: Float, detailScale: Float?
@@ -133,7 +133,7 @@ public struct SceneFile: Sendable {
             if let cycle = on(body.gradientCycleEffect) { p.cycling = cycle.speed ?? 0.1 }
             if let hue = on(body.hueRotationEffect) { p.hueSpeed = hue.speed ?? 0.1; p.hueAmount = hue.intensity ?? 0.5 }
             p.saturation = body.colorSchemeSaturation ?? 1.7; p.contrast = body.colorSchemeContrast ?? 1; p.gamma = body.colorSchemeGamma ?? 1; p.vibrance = vibrance
-            p.shadows = body.colorSchemeShadows ?? 0; p.highlights = body.colorSchemeHighlights ?? 0; p.curve = body.colorSchemeCurve ?? 0; p.tonemap = body.tonemapStrength ?? 0
+            p.shadows = body.colorSchemeShadows ?? 0; p.highlights = body.colorSchemeHighlights ?? 0; p.curve = body.colorSchemeCurve ?? 0; p.tonemap = body.tonemapStrength ?? 0; p.vignette = body.sceneState?.color?.vignetteStrength ?? 1
             return p
         }
         // The app's own settings for fog and glow are files here, in the order the app applies them.

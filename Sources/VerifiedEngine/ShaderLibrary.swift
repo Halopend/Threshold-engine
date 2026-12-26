@@ -969,6 +969,10 @@ enum ShaderLibrary {
         c = mix(float3(dot(c, float3(0.299f, 0.587f, 0.114f))), c, 1.0f + (1.0f - max(c.r, max(c.g, c.b))) * v[7].x);
         c += v[7].y * (1.0f - c);
         if (abs(v[7].z) > 1e-3f) { const float3 d = c - 0.5f; c = sign(d) * 0.5f * pow(abs(d) * 2.0f, 1.0f / (1.0f + 0.7f * v[7].z)) + 0.5f; }
+        if (v[8].z > 1e-3f) {   // darker towards the picture's edges, whose half size is in the `w`s
+            const float2 at = saturate(0.5f + 0.5f * float2(dot(rd, f.right.xyz) / f.right.w, dot(rd, f.up.xyz) / f.up.w) / max(dot(rd, f.forward.xyz), 1e-6f)), q = at * (1.0f - at);
+            c *= mix(1.0f, 0.5f + 0.5f * pow(max(16.0f * q.x * q.y, 1e-4f), 0.2f), v[8].z);
+        }
         c = max(c, 0.0f);
         c = mix(min(c, 1.0f), saturate(c * (2.51f * c + 0.03f) / (c * (2.43f * c + 0.59f) + 0.14f)), v[7].w);
         return saturate(pow(max(c, 1e-4f), v[6].z));

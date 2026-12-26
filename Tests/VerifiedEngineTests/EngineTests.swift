@@ -1106,6 +1106,23 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
         scene.palette!.corners = 1; _ = try draw(scene, options); #expect(renderer.geometryCompiles == compiles && renderer.frames == frames + 1)   // gathered with the hit
     }
 
+    @Test("A vignette leaves the middle alone, and darkens the corners alike and by the app's amount")
+    func vignette() throws {
+        var scene = Scene(nodes: [Node(.solid(Solid(.cube)), placement: Placement(scale: 40))]); scene.palette = Palette(); scene.palette?.stops = [SIMD4(1, 1, 1, 0)]; scene.palette?.corners = 0
+        scene.palette?.mapping = .depth; scene.palette?.spotStrength = 0; scene.palette?.sunStrength = 0
+        let camera = Camera(eye: SIMD3(0, 0, 90)), renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!); var pictures: [[Double]] = []
+        for strength in [0, 1] as [Float] {
+            scene.palette?.vignette = strength; try renderer.render(scene, camera: camera, width: 101, height: 81)
+            let picture = renderer.picture.contents().bindMemory(to: SIMD4<UInt8>.self, capacity: 101 * 81)
+            pictures.append((0..<101 * 81).map { let c = Double(picture[$0].x) / 255; return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) })
+        }
+        #expect(pictures[0][40 * 101 + 50] > 0.05); #expect(abs(pictures[0][40 * 101 + 50] - pictures[1][40 * 101 + 50]) < 0.005)
+        for (x, y) in [(20, 20), (80, 20), (20, 60), (80, 60), (50, 10)] {
+            let u = (Double(x) + 0.5) / 101, v = (Double(y) + 0.5) / 81, wanted = 0.5 + 0.5 * pow(16 * u * (1 - u) * v * (1 - v), 0.2)
+            #expect(abs(pictures[1][y * 101 + x] / pictures[0][y * 101 + x] - wanted) < 0.03)
+        }
+    }
+
     @Test("What a formula reports is what the palette reads", arguments: ["Kleinian", "Mandelbulb"])
     func gathered(name: String) throws {
         var scene = Scene(nodes: [Node(.formula(Self.formulas[name]!.formula(container: 1.5)))]), p = Palette(); p.stops = [SIMD4(0, 0, 0, 0), SIMD4(1, 1, 1, 1)]; p.smoothing = 0; p.mapping = .iterations
