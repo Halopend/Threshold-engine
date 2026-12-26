@@ -1057,6 +1057,18 @@ struct EngineTests {
         #expect(try draw(scene, .init(sharesRays: false)).count { $0.owner == 0 } > 1000)
     }
 
+    @Test("Shade from the grid of distances is close to exact shade, and moves no hit", arguments: [1, 0.3] as [Float])
+    func bakedShade(unit: Float) throws {
+        // The grid reaches 3 units: past all of the shape, then only around the viewer.
+        var scene = Scene(nodes: [Node(.formula(Self.formulas["Kleinian"]!.formula(container: 1.5)))]), p = Palette(), exact = Renderer.Options(); exact.bakesShade = false
+        p.stops = [SIMD4(1, 1, 1, 0)]; p.unit = unit; scene.palette = p
+        func picture(_ o: Renderer.Options) throws -> ([Record], [Int]) { let drawn = try draw(scene, o); return (drawn, drawn.indices.map { Int(renderer.picture.contents().load(fromByteOffset: 4 * $0, as: UInt8.self)) }) }
+        let (hits, truth) = try picture(exact), (same, baked) = try picture(.init()), seen = hits.indices.filter { hits[$0].owner == 0 }
+        #expect(seen.count > 1000, "\(seen.count)"); #expect(hits.indices.allSatisfy { hits[$0].t == same[$0].t })
+        let off = seen.map { abs(truth[$0] - baked[$0]) }
+        #expect(baked != truth); #expect(Double(off.reduce(0, +)) / Double(seen.count) < 4, "\(Double(off.reduce(0, +)) / Double(seen.count))")
+    }
+
     @Test("Only the eye that moved is drawn again, and turning the pixels' spacing counts as moving")
     func eyesKept() throws {
         let scene = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 1)))]); var views = headset().views

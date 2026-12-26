@@ -38,6 +38,7 @@ What was measured while building the engine in `Engine/`, in the order it was fo
 - [What a frame costs while editing (2026-12-26)](#what-a-frame-costs-while-editing-2026-12-26)
 - [Where a marched repeat's frame goes (2026-12-26)](#where-a-marched-repeats-frame-goes-2026-12-26)
 - [Collapsing a chain on the CPU (2026-12-26)](#collapsing-a-chain-on-the-cpu-2026-12-26)
+- [Shade from a grid of distances (2026-12-26)](#shade-from-a-grid-of-distances-2026-12-26)
 
 ## Entries
 
@@ -719,3 +720,38 @@ The same repeats, camera turning, 2560 × 1600, no shadows. The Mac was busy, so
 - **Checked** against each transform worked out again on the CPU, for a chain with every fold that lets a scale through, marched and solved through folds.
 - **Not done:** merging the matrix that is left into the shape's own. Solving through folds measures its container without one.
 
+### Shade from a grid of distances (2026-12-26)
+
+**Where the must-have scenes' frames go.** Both eyes at 2048 × 1984 on the development Mac, seven heavy scenes of 57 to 85 ms. *A Space Ring Odyssey* takes 9.
+
+| Part | Milliseconds |
+|---|---|
+| Marching each pixel | 29 to 56, half to two thirds of the frame |
+| Soft shadows, dark corners and what the gradient needs | 7.5 to 20, for up to 11 distances a pixel |
+| Blocks of pixels | 1 to 12 |
+| Normals | 3 to 7 |
+| The look | About 2 |
+| Reading the hit records and colour data once, with nothing worked out | 1.6 |
+
+- **Locking every value** takes 7 to 29% off a frame.
+- **Rays wait for each other.** The GPU runs them in groups that last as long as their slowest ray, and are busy 41 to 83% of the marching. Regrouping unfinished rays was not tried.
+
+**Built:** before the pixels, the distance is worked out on a grid of 128³ cells, once for both eyes. Soft shadows, and the three wider of the five distances for dark corners, read it. It covers the shape, or 3 of the shape's units around the viewer if that is less, and beyond it the distance is worked out as before. It is made every frame, so nothing has to be recompiled or thrown away when a value moves. `Options.bakesShade` turns it off.
+
+**Never for a step of a ray.** The grid is a guess between cells, not a bound. Shade is a look, so that is allowed. For the march it would also be too coarse: blocks already skip what it could.
+
+Whole frames, both eyes, fastest of 10, alternating. "Changed" is pixels more than 16 of 255 away.
+
+| Scene | Exact | Grid | Less | Changed |
+|---|---|---|---|---|
+| Dancing Math | 65.3 | **54.7** | 16% | 0.8% |
+| Tunnel | 72.7 | **64.0** | 12% | 1.7% |
+| Tuned | 69.5 | **62.3** | 10% | 0.0% |
+| Reap x2 | 76.8 | **70.7** | 8% | 0.0% |
+| Clowning Around | 56.2 | **52.2** | 7% | 1.6% |
+| Start | 79.3 | **76.2** | 4% | 0.9% |
+| Mandala | 61.0 | **58.4** | 4% | 0.0% |
+| A Space Ring Odyssey | **9.5** | 9.9 | −4% | 0.0% |
+
+- **What changes to the eye:** faint, broad shading on large flat walls, such as *Tunnel*'s, gets softer or goes. Hits do not move.
+- **A scene that is mostly sky pays for the grid** and gets little back.

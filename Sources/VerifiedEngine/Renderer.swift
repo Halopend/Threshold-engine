@@ -15,6 +15,8 @@ public struct Frame {
     var steps: UInt32 = 1000, passes: UInt32 = 0, corners: Float = 0, unit: Float = 1
     /// Where a palette's spotlight is. Then 1 for the app's soft shadows, 2 for its even shade when shadows are off, 0 for exact ones.
     var spot = SIMD4<Float>()
+    /// The middle of the grid of distances, and half its width. 0 is no grid.
+    var grid = SIMD4<Float>()
 }
 
 /// What the geometry pass leaves for the look pass, one per pixel.
@@ -40,6 +42,8 @@ public final class Renderer {
         public var isLocked: Bool
         /// Solves every repeat that can be, for exact edges. Marching the others is two to four times faster.
         public var isExact: Bool
+        /// Reads soft shadows, and the wider part of dark corners, from a coarse grid of distances made each frame.
+        public var bakesShade = true
         public init(strategy: Strategy = .solved, isExact: Bool = false, sharesRays: Bool = true, sharesShadows: Bool = true, castsShadows: Bool = true, hitSize: Float = 0.5, steps: Int = 1000, isLocked: Bool = false) {
             self.isLocked = isLocked; self.isExact = isExact
             self.hitSize = hitSize; self.steps = steps; self.castsShadows = castsShadows; self.strategy = strategy; self.sharesRays = sharesRays; self.sharesShadows = sharesShadows
@@ -54,7 +58,7 @@ public final class Renderer {
     private let queue: MTLCommandQueue, lookPipeline: MTLComputePipelineState, showPipeline: MTLComputePipelineState
     private let lookLibrary: MTLLibrary, writesDepth: MTLDepthStencilState
     private var shownPipelines: [[UInt]: MTLRenderPipelineState] = [:]
-    private struct Program { let blocks, lightBlocks, geometry: MTLComputePipelineState, nearby, orbits: MTLComputePipelineState? }
+    private struct Program { let blocks, lightBlocks, geometry: MTLComputePipelineState, nearby, orbits, bake: MTLComputePipelineState? }
     private var programs: [String: Program] = [:]
     /// Source that did not compile, so a window asking 60 times a second is told, not kept waiting.
     private var failures: [String: any Error] = [:]
@@ -84,6 +88,11 @@ public final class Renderer {
     public func records(eye: Int) -> MTLBuffer { eyes[eye].records }
     public func picture(eye: Int) -> MTLBuffer { eyes[eye].picture }
     private static let blockSizes: [UInt32] = [16, 4, 2]
+    private static let gridCells = 128
+    private lazy var grid: MTLTexture = {
+        let about = MTLTextureDescriptor(), n = Self.gridCells; about.textureType = .type3D; about.pixelFormat = .r16Float
+        about.width = n; about.height = n; about.depth = n; about.usage = [.shaderRead, .shaderWrite]; about.storageMode = .private; return device.makeTexture(descriptor: about)!
+    }()
 
     public init(device: MTLDevice) throws {
         self.device = device
@@ -102,7 +111,7 @@ public final class Renderer {
         let library: MTLLibrary
         do { library = try device.makeLibrary(source: compiled.geometrySource, options: nil) } catch { failures[compiled.geometrySource] = error; throw error }
         func pipeline(_ name: String) throws -> MTLComputePipelineState { try device.makeComputePipelineState(function: library.makeFunction(name: name)!) }
-        let built = Program(blocks: try pipeline("blocks"), lightBlocks: try pipeline("lightBlocks"), geometry: try pipeline("geometry"), nearby: compiled.marchesNearby ? try pipeline("nearby") : nil, orbits: compiled.gathers ? try pipeline("orbits") : nil)
+        let built = Program(blocks: try pipeline("blocks"), lightBlocks: try pipeline("lightBlocks"), geometry: try pipeline("geometry"), nearby: compiled.marchesNearby ? try pipeline("nearby") : nil, orbits: compiled.gathers ? try pipeline("orbits") : nil, bake: compiled.gathers ? try pipeline("bake") : nil)
         geometryCompiles += 1
         lastCompileSeconds = (ContinuousClock.now - start) / .seconds(1)
         programs[compiled.geometrySource] = built
@@ -156,6 +165,7 @@ public final class Renderer {
         shared.shadows = options.castsShadows ? 1 : 0; shared.hitSize = options.hitSize; shared.steps = UInt32(options.steps)
         if let p = scene.palette { shared.passes = p.gathers ? UInt32(max(p.passes, 1)) : 0; shared.corners = p.corners > 0 ? 1 : 0; shared.unit = p.unit; if p.softShadows { shared.shadows = 0; shared.spot = SIMD4(p.spot, options.castsShadows ? 1 : 2) } }
         if let c = scene.clearing { shared.clearing = SIMD4(c.radius, min(max(c.squareness, 0), 1), max(c.fade, 1e-4), min(max(c.strength, 0), 1)) }
+        if options.bakesShade, let p = scene.palette, let viewer = views.first?.viewer, shared.corners > 0 || shared.spot.w == 1 { shared.grid = Self.grid(around: viewer, in: SceneCompiler.marchedBounds(scene, strategy: .marched), unit: p.unit) }
         for case .formula(let f) in scene.nodes.map(\.content) { shared.step = min(shared.step, f.step) }
         var frames = views.map { view in
             var frame = shared; frame.eye = SIMD4(view.eye, 0); frame.viewer = SIMD4(view.viewer, simd_distance(view.eye, view.viewer)); frame.right = SIMD4(view.right, 0); frame.up = SIMD4(view.up, 0); frame.forward = SIMD4(view.forward, 0)
@@ -188,6 +198,10 @@ public final class Renderer {
 
         if !drawn.isEmpty { pass(\.geometry) { encoder in
             bind(arena, to: encoder); encoder.setBuffer(lightBuffers.last!, offset: 0, index: 5)
+            if shared.grid.w > 0, let bake = program.bake {   // the room kept clear is centred on the viewer, so one grid serves every eye
+                let n = Self.gridCells; encoder.setBytes(&frames[drawn[0]], length: MemoryLayout<Frame>.stride, index: 0); encoder.setTexture(grid, index: 0); encoder.setComputePipelineState(bake)
+                encoder.dispatchThreads(MTLSize(width: n, height: n, depth: n), threadsPerThreadgroup: MTLSize(width: 4, height: 4, depth: 4))
+            } else if program.orbits != nil { encoder.setTexture(grid, index: 0) }
             for i in drawn {
                 let eye = eyes[i]; var parent: UInt32 = 0
                 encoder.setBytes(&frames[i], length: MemoryLayout<Frame>.stride, index: 0); encoder.setBuffer(eye.edges, offset: 0, index: 6)
@@ -234,6 +248,14 @@ public final class Renderer {
                 dispatch(encoder, eyes[i].width, eyes[i].height)
             }
         }
+    }
+
+    /// As far around the viewer as soft shadows look, but no further than the shape goes. It moves by whole cells, so that
+    /// what it gets slightly wrong stands still.
+    private static func grid(around viewer: SIMD3<Float>, in ball: SIMD4<Float>, unit: Float) -> SIMD4<Float> {
+        guard ball.w > 0 else { return .zero }
+        let half = min(3 * unit, 1.05 * ball.w), cell = 2 * half / Float(gridCells), room = SIMD3<Float>(repeating: max(ball.w - half, 0)), centre = SIMD3(ball.x, ball.y, ball.z)
+        return SIMD4((simd_clamp(viewer, centre - room, centre + room) / cell).rounded(.toNearestOrAwayFromZero) * cell, half)
     }
 
     /// Copies the last picture to a texture of the same size and shows it. Returns nil when the sizes differ.

@@ -5,7 +5,7 @@ enum ShaderLibrary {
     static let common = """
     #include <metal_stdlib>
     using namespace metal;
-    struct Frame { float4 eye, viewer, right, up, forward, light, lightRight, lightUp, marched, clearing; float unused, far; uint2 size; uint lightCells; float step; uint shadows; float hitSize; uint steps, passes; float corners, unit; float4 spot; };
+    struct Frame { float4 eye, viewer, right, up, forward, light, lightRight, lightUp, marched, clearing; float unused, far; uint2 size; uint lightCells; float step; uint shadows; float hitSize; uint steps, passes; float corners, unit; float4 spot, grid; };
     struct Record { float t; uint normal, owner; float light; };   // owner: the node, and from bit 24 its level.   // the hit record: all the look pass knows
     struct Paint { half4 orbit; half2 shade, unused; };   // what a palette colours by
     struct SolvedHit { float t; float3 normal; int level; };   // level: of a repeat, 0 for its first shape
@@ -833,13 +833,24 @@ enum ShaderLibrary {
         int level = 0, who; float tear; float best = marchAll(p, f, a, who, tear); (void)level;
     \(solved)    return best;
     }
+    // The distance on a coarse grid, made once a frame for all eyes, in shares of the grid's half width. Good enough for
+    // how open a place is and for soft shadows, which are looks. Never for a step of a ray.
+    kernel void bake(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], texture3d<float, access::write> grid [[texture(0)]], uint3 id [[thread_position_in_grid]]) {
+        const float3 p = f.grid.xyz + ((float3(id) + 0.5f) * (2.0f / float(grid.get_width())) - 1.0f) * f.grid.w;
+        grid.write(float4(min(anyDistance(p, f, a) / f.grid.w, 100.0f)), id);
+    }
+    static float softDistance(float3 p, constant Frame& f, constant Arena& a, texture3d<float> grid) {
+        if (f.grid.w <= 0) return anyDistance(p, f, a);
+        const float3 q = (p - f.grid.xyz) / f.grid.w; if (any(abs(q) > 0.98f)) return anyDistance(p, f, a);
+        constexpr sampler smoothly(filter::linear, address::clamp_to_edge); return grid.sample(smoothly, 0.5f * q + 0.5f).x * f.grid.w;
+    }
     static float3 orbitAt(float3 p, uint node, int passes, constant Frame& f, constant Arena& a) {
         switch (node) {
     \(cases)    default: return float3(1, 0.5f, 0.5f);
         }
     }
     kernel void orbits(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], device const Record* records [[buffer(4)]], constant float* edges [[buffer(6)]],
-                       device Paint* out [[buffer(7)]], constant uint* levels [[buffer(8)]], uint2 id [[thread_position_in_grid]]) {
+                       device Paint* out [[buffer(7)]], constant uint* levels [[buffer(8)]], texture3d<float> grid [[texture(0)]], uint2 id [[thread_position_in_grid]]) {
         const uint i = id.y * f.size.x + id.x; const Record r = records[i]; if (r.owner == kNothing) return;
         const Aim look = aim(id, 1, f, edges); const float3 p = f.eye.xyz + r.t * look.rd, n = unpackNormal(r.normal); const uint node = r.owner & 0xffffff;
         float3 o = float3(1, 0.5f, 0.5f); if (f.passes > 0) o = orbitAt(p, node, int(f.passes), f, a);
@@ -848,14 +859,14 @@ enum ShaderLibrary {
         float open = 1;
         if (f.corners > 0) {
             float share = 1;
-            for (int k = 0; k < 5; ++k) { const float h = (0.01f + 0.02f * float(k * k)) * f.unit; open -= (h - anyDistance(p + h * n, f, a)) / f.unit * share; share *= 0.7f; }
+            for (int k = 0; k < 5; ++k) { const float h = (0.01f + 0.02f * float(k * k)) * f.unit; open -= (h - (k < 2 ? anyDistance(p + h * n, f, a) : softDistance(p + h * n, f, a, grid))) / f.unit * share; share *= 0.7f; }
         }
         // The app's shadow: how near the way to the light comes to anything, from three distances along it. Never quite black.
         float2 shade = 1;
         if (f.spot.w > 0) for (int l = 0; l < 2; ++l) {
             const float3 way = l == 0 ? f.light.xyz : normalize(f.spot.xyz - p); if (dot(way, n) <= 0) continue;
             float t = 0.08f, last = 1e9f, s = f.spot.w > 1.5f ? 0.35f : 1.0f;
-            if (s == 1.0f) { for (int k = 0; k < 3 && t <= 4.0f && s > 0.2f; ++k) { const float h = anyDistance(p + t * f.unit * way, f, a) / f.unit; s = min(s, 10.0f * h / t); t += max(h >= 0.8f * last ? 1.5f * h : h, 0.15f); last = h; } s = max(saturate(s), 0.2f); }
+            if (s == 1.0f) { for (int k = 0; k < 3 && t <= 4.0f && s > 0.2f; ++k) { const float h = softDistance(p + t * f.unit * way, f, a, grid) / f.unit; s = min(s, 10.0f * h / t); t += max(h >= 0.8f * last ? 1.5f * h : h, 0.15f); last = h; } s = max(saturate(s), 0.2f); }
             shade[l] = s;
         }
         out[i] = { half4(half3(o), half(saturate(open))), half2(shade), half2(0) };

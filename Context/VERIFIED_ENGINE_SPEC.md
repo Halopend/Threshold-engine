@@ -547,7 +547,7 @@ Why: [solving won for cubes, balls and single solids](VERIFIED_ENGINE_FINDINGS.m
 2. **The light's map:** blocks of rays march from the light and record how deep it is clear. It is made only when a marched shape or the light changes, and both eyes share it. 512 cells wide while things change, 1024 once they hold still. Not made when a scene uses the app's soft shadows.
 3. **Blocks of pixels,** for each eye: 16, then 4, then 2 pixels wide, each starting where the last one stopped.
 4. **Each pixel:** solve what can be solved, then march the rest no further than that hit. Work out the normal and the shadow. This leaves a 16-byte hit record: depth, normal, which node and level, and light.
-5. **What the colour needs,** for a scene with a palette: orbit values and how open the place is.
+5. **What the colour needs,** for a scene with a palette: orbit values, how open the place is, and soft shadows. Those two read most of their distances from [a coarse grid](VERIFIED_ENGINE_FINDINGS.md#shade-from-a-grid-of-distances-2026-12-26), made once a frame for both eyes. The grid is not a bound, so no ray steps by it.
 6. **The look:** colour every pixel from the record. It has its own library and cannot touch geometry.
 
 While nothing that geometry depends on changes, steps 2 to 5 are skipped and the record is kept.

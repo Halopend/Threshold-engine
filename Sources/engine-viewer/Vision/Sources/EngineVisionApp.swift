@@ -46,6 +46,7 @@ struct ControlView: View {
                 Toggle("Scene colours", isOn: $model.paints)
                 Toggle("Shadows", isOn: $model.castsShadows)
                 Toggle("Share rays", isOn: $model.sharesRays)
+                Toggle("Baked shade", isOn: $model.bakesShade)
                 Toggle("Lock the shape", isOn: $model.locks)
                 LabeledContent("Foveation") { Slider(value: $model.foveation, in: 0...10) }
             }
