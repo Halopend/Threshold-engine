@@ -485,7 +485,7 @@ struct EngineTests {
         #expect(throws: FormulaFile.Problem.self) { try SurfaceFile(data: Data(loop.utf8)) }
     }
 
-    static let atmospheres: [AtmosphereFile] = ["Fog", "Glow", "Iteration Glow", "Depth Tint"].map { try! AtmosphereFile(contentsOf: engine.appending(path: "Formulas/Atmospheres/\($0).threshfx")) }
+    static let atmospheres: [AtmosphereFile] = ["Fog", "Glow", "Iteration Glow", "Depth Tint", "Height Fog"].map { try! AtmosphereFile(contentsOf: engine.appending(path: "Formulas/Atmospheres/\($0).threshfx")) }
 
     /// One of the app's own shape: two in a row, a value of its own, and nothing it may not do.
     @Test("Atmospheres stack in order, cost the shape no compile, and only a glow makes rays count what they pass")
@@ -514,6 +514,7 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
         #expect(lit[0].x < 8, "but not in the open")
         #expect(nearby > 0, "a halo where rays only passed by")
         #expect(throws: FormulaFile.Problem.self) { try file("#include <x>") }
+        scene.atmospheres = [try file("return input.fogColor;").atmosphere()]; #expect(throws: (any Error).self, "no atmosphere knows of another") { try renderer.render(scene, camera: camera, width: 64, height: 64) }
         #expect(throws: FormulaFile.Problem.self) { try AtmosphereFile(contentsOf: Self.engine.appending(path: "Formulas/Kleinian.threshfx")) }
     }
 

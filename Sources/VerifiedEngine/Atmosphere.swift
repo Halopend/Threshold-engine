@@ -6,8 +6,6 @@ import simd
 /// Which files there are, and their order, is structure. Their values are not.
 public struct Atmosphere: Sendable, Equatable {
     let function: String, source: String
-    /// Whether it is the fog, whose colour and amount others may ask for.
-    var isFog = false
     /// The file's 16 parameters.
     public var values: [Float]
     /// Whether it asks how close the ray passed to surfaces on its way, which the march then has to keep count of.
@@ -28,7 +26,7 @@ public struct AtmosphereFile: Sendable, Identifiable {
         id = body.id; name = body.name; author = body.author; parameters = body.parameters(declaredIn: text); designations = EffectBody.designations(in: text)
         var values = [Float](repeating: 0, count: 16); for p in parameters { values[p.index] = p.initial }
         let function = "atmosphere_" + EffectBody.hash(entry + text)
-        var made = Atmosphere(function: function, source: EffectBody.wrapped(text, function: function, entry: entry, input: "AtmosphereInput"), values: values, readsPassing: text.contains(/\.\s*(glow|steps)\b/)); made.isFog = body.id == SceneFile.fogID; self.made = made
+        made = Atmosphere(function: function, source: EffectBody.wrapped(text, function: function, entry: entry, input: "AtmosphereInput"), values: values, readsPassing: text.contains(/\.\s*(glow|steps)\b/))
     }
     public init(contentsOf url: URL) throws { try self.init(data: Data(contentsOf: url)) }
 
@@ -40,11 +38,10 @@ public struct AtmosphereFile: Sendable, Identifiable {
 }
 
 extension ShaderLibrary {
-    /// What the format promises an atmosphere and a surface. Positions and directions are in the first shape's own space. The app's
-    /// fog is not a setting here but a file like any other. If the scene has it, its colour and amount are the ones others are told.
+    /// What the format promises an atmosphere and a surface. Positions and directions are in the first shape's own space.
     private static let inputs = """
     namespace formula_support {
-    struct AtmosphereInput { float3 color, rayOrigin, rayDirection; float distance; bool hit; float glow, time; float3 fogColor; float fogIntensity, steps; };
+    struct AtmosphereInput { float3 color, rayOrigin, rayDirection; float distance; bool hit; float glow, time, steps; };
     struct PrecomputedLighting { float3 spotLightPosition; float lightIntensity, spotSize, spotWarmth, sunStrength; float3 sunDir; float sunDiffuseScale, specPower; float2 surfaceLighting; };
     struct SurfaceInput {
         float3 position, normal, viewDirection, baseColor; PrecomputedLighting lighting; float time; bool useSceneColors; float3 spotDirection; float spotAttenuation, spotShadow, sunShadow;
@@ -72,7 +69,7 @@ extension ShaderLibrary {
         static float3 throughAir(float3 c, Record r, float3 rd, float2 passing, constant Frame& f, constant float4* air) {
             formula_support::AtmosphereInput x;
             x.color = c; x.rayOrigin = inShape(air, float4(f.eye.xyz, 1)); x.rayDirection = normalize(inShape(air, float4(rd, 0)));
-            x.hit = r.owner != kNothing; x.distance = x.hit ? r.t * air[3].y : 1000.0f; x.time = air[3].x; x.glow = passing.x; x.steps = passing.y; \(all.firstIndex(where: \.isFog).map { "x.fogIntensity = air[\(first + 4 * $0)].x; x.fogColor = air[\(first + 4 * $0)].yzw;" } ?? "x.fogColor = 0; x.fogIntensity = 0;")
+            x.hit = r.owner != kNothing; x.distance = x.hit ? r.t * air[3].y : 1000.0f; x.time = air[3].x; x.glow = passing.x; x.steps = passing.y;
         \(all.enumerated().map { k, a in "    x.color = max(\(a.function)(x, given(air + \(first + 4 * k))), 0.0f);" }.joined(separator: "\n"))
             return x.color;
         }
