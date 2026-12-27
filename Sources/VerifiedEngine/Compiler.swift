@@ -40,8 +40,8 @@ public enum SceneCompiler {
                 for t in node.transforms.merged { let m = t.map.packed(amount: t.amount)
                     if isSolved { bends += "m = \(m.function.replacingOccurrences(of: "map", with: "bend"))(m, \(numbers) + \(at)); " }
                     // The first tear is looked across. Any after it only stop the step.
-                    let isFirst = t.map.tears && rest == nil, name = isFirst ? m.function.replacingOccurrences(of: "<false>", with: "") : m.function
-                    let call = "m = \(name)(m, \(numbers) + \(at)\(isFirst ? ", x" : m.function == "mapStep" ? ", from" : "")); "
+                    let isFirst = t.map.looksAcross && rest == nil, name = isFirst ? m.function.replacingOccurrences(of: "<false>", with: "") : m.function
+                    let call = "m = \(name)(m, \(numbers) + \(at)\(isFirst ? ", x" : t.map.usesStart ? ", from" : "")); "
                     if let r = rest { rest = r + call } else { maps += call; if isFirst { rest = "" } }
                     at += m.words.count
                 }
@@ -146,7 +146,7 @@ public enum SceneCompiler {
     private static func orbit(_ node: Node, _ index: Int, words: String, at start: Int) -> String {
         guard case .formula(let f) = node.content, let name = f.orbit else { return "" }
         var at = start + placedWords, maps = ""
-        for t in node.transforms.merged { let m = t.map.packed(amount: t.amount); maps += "m = \(m.function)(m, \(words)\(at)\(m.function == "mapStep" ? ", from" : "")); "; at += m.words.count }
+        for t in node.transforms.merged { let m = t.map.packed(amount: t.amount); maps += "m = \(m.function)(m, \(words)\(at)\(t.map.usesStart ? ", from" : "")); "; at += m.words.count }
         let start = "constant float* w = \(words)\(start); "
         return "    case \(index): { \(start)" + (maps.isEmpty ? "const float3 q = placed(float4(p, 1), w); return \(name)(q, \(words)\(at), passes); }\n"
             : "Warp m = { placed(float4(p, 1), w), 1.0f, 0.0f, 1e9f, 1e9f }; const float3 from = m.p; (void)from; \(maps)return \(name)(m.p, \(words)\(at), passes); }\n")

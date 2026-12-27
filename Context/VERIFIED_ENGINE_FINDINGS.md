@@ -845,3 +845,12 @@ Steps, glow, normals and lights drawn as plain colors in both engines, 640 x 640
 - **The app always adds a glow of its own,** `(0.07, 0.11, 0.2) * glow²`, by the Glow slider's value even while Glow is off. That value is 3.2 in this scene. With it at 0, the light and shadow of the two differ by 15 instead of 40 of 255.
 - **`input.steps` counted this engine's finer last steps too,** which made Iteration Glow about three times what the app shows. Without them the counts are alike: 123 and 134 of 255 on average.
 - **The app's cone marching rubs out the windows and carvings.** At strength 0 its shapes are the same as here.
+
+### The app's last 12 transforms (2026-12-26)
+
+Each alone on the app's Menger sponge at 640 x 640, beside the app's own engine. All 12 show the same shape. The mean difference is 2.6 to 10 of 255, mostly from the app stopping rays early, and 17 for Helical Repeat, where the app's picture is covered in specks at the layers' edges and this one is not.
+
+- **4D Rotate needed no code.** It is an inversion and a mirror (`turn4_eq`). Möbius steps without a limit on their stretch come with it.
+- **Tube Fold is Sphere Fold** across an axis, and calls it.
+- **Two steps are a guess in one place,** where the proven one would stop every ray and draw a thin false line: Ring Wrap near its axis, and Mandelbulb Step near its own. Both are the app's rule there.
+- **Not taken:** powers of Mandelbulb Step that are not whole, and a Mandelbox or Mandelbulb Step in a group after other transforms, whose starting point is the group's.

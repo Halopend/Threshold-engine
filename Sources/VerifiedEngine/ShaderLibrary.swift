@@ -503,16 +503,25 @@ enum ShaderLibrary {
         if (grows) { m.c += m.s / max(r, 1e-6f); m.free = away > 0 ? min(m.free, away / m.s) : 0.0f; }
         m.s *= max(k, 1e-6f);
     }
-    // Words: centre, radius squared, amount.
+    // What moves only inside a ball and stretches by at most `most`. Seen from outside, `gap` before it, nothing does. (falloff_carried)
+    static void falloff(thread Warp& m, float gap, float size, float most) {
+        if (most <= 1.0f) return;
+        if (gap > 0.25f * size) radial(m, float3(0), m.p, most * gap / (most - 1.0f), 1.0f, true, gap); else m.s *= most;
+    }
+    // Words: centre, radius squared, amount, the most it stretches.
     static Warp mapInversion(Warp m, constant float* v) {
         const float3 centre = float3(v[0], v[1], v[2]), rel = m.p - centre; const float r2 = max(length_squared(rel), 1e-6f), r = sqrt(r2);
-        const float k = clamp(v[3] / r2, 0.05f, 20.0f);
-        radial(m, centre, rel, r, mix(1.0f, k, v[4]), k < 20.0f && v[4] > 0, r - 4.4721360f * sqrt(v[3])); return m;
+        const float k = clamp(v[3] / r2, 1.0f / v[5], v[5]);
+        radial(m, centre, rel, r, mix(1.0f, k, v[4]), k < v[5] && v[4] > 0, r - sqrt(v[3] * v[5])); return m;
     }
     // Words: inner and outer radius squared, amount.
     static Warp mapSphereFold(Warp m, constant float* v) {
         const float r2 = length_squared(m.p), r = sqrt(r2), k = r2 < v[1] ? v[1] / max(r2, v[0]) : 1.0f;
         radial(m, float3(0), m.p, r, mix(1.0f, k, v[2]), r2 > v[0] && v[2] > 0, r - sqrt(v[1])); return m;
+    }
+    // Words: the same, axis. (across_dist_le)
+    static Warp mapTube(Warp m, constant float* v) {
+        const float3 n = float3(v[3], v[4], v[5]), along = dot(m.p, n) * n; m.p -= along; m = mapSphereFold(m, v); m.p += along; return m;
     }
     // Words: the ball's radius, amount. (projection_isRadial)
     static Warp mapProjection(Warp m, constant float* v) {
@@ -564,8 +573,76 @@ enum ShaderLibrary {
         const float r = length(m.p); if (r < 1e-10f || v[2] <= 0) return m;
         const float k = mix(1.0f, exp(-ring(m, r, v[0], v[1]) * v[0]), v[2]); m.p *= k; m.s *= max(k, 1e-6f); return m;
     }
-    // Words: log of the ratio, phase, axis, turn for each ring.
     static float3 turned(float3 p, float3 n, float a) { float c; const float s = sincos(a, c); return p * c + cross(n, p) * s + n * dot(n, p) * (1.0f - c); }
+    // Words: axis, turn for each unit along it.
+    static Warp mapTwist(Warp m, constant float* v) {
+        const float3 n = float3(v[0], v[1], v[2]); const float a = dot(m.p, n), x = abs(v[3]) * length(m.p - a * n);
+        m.p = turned(m.p, n, v[3] * a); m.s *= 0.5f * (x + sqrt(x * x + 4.0f)); return m;
+    }
+    // Words: axis, turn for each unit away from it.
+    static Warp mapBend(Warp m, constant float* v) {
+        if (v[3] <= 0) return m;
+        const float3 n = float3(v[0], v[1], v[2]); const float a = dot(m.p, n); const float3 q = m.p - a * n;
+        const float r = length(q), x = 1.0f + v[3] * abs(a); float c; const float s = sincos(v[3] * r, c);
+        m.p = q * (1.0f + (r > 1e-6f ? a * s / r : 0.0f)) + n * (a * c); m.s *= sqrt(1.0f + x * x); return m;
+    }
+    // Words: axis, height, frequency, phase.
+    static Warp mapRipple(Warp m, constant float* v) {
+        const float3 n = float3(v[0], v[1], v[2]); m.p += n * (v[3] * sin(dot(m.p, n) * v[4] + v[5])); m.s *= 1.0f + abs(v[3] * v[4]); return m;
+    }
+    // Words: axis, turn in the middle, radius.
+    static Warp mapVortex(Warp m, constant float* v) {
+        const float3 n = float3(v[0], v[1], v[2]); const float r = length(m.p), slope = 1.5f * abs(v[3]) / v[4];
+        if (r >= v[4]) { falloff(m, r - v[4], v[4], 1.0f + slope * v[4]); return m; }
+        m.s *= 1.0f + slope * length(cross(m.p, n)); m.p = turned(m.p, n, v[3] * (1.0f - smoothstep(0.0f, 1.0f, r / v[4]))); return m;
+    }
+    // Words: centre, radius, amount.
+    static Warp mapPinch(Warp m, constant float* v) {
+        const float3 q = m.p - float3(v[0], v[1], v[2]); const float r = length(q), t = max(1.0f - r / v[3], 0.0f);
+        falloff(m, r - v[3], v[3], 1.0f + abs(v[4])); m.p -= q * (v[4] * t * t); return m;
+    }
+    // Words: radius, width of a shell for its size, its flat part, amount.
+    static Warp mapCompression(Warp m, constant float* v) {
+        const float r = max(length(m.p), 1e-5f); const float4 at = v[0] * float4(0.29289321881f, 0.38196601125f, 0.61803398875f, 1.0f), wide = v[1] * at;
+        falloff(m, r - v[0] * (1.0f + v[1]), v[0], 1.0f + v[3]);
+        const float moved = v[3] * dot(float4(1, -1, 1, -1), wide * (1.0f - smoothstep(float4(v[2]), float4(1.0f), abs(r - at) / wide))) * (1.0f - v[2]) / 1.5f;
+        m.p *= max(r + moved, 1e-5f) / r; return m;
+    }
+    // Words: rise of a layer, how far off the axis it is, turn of a layer.
+    static Warp mapHelix(Warp m, constant float* v) {
+        const float layer = round(m.p.y / v[0]); m.p.y -= layer * v[0]; tearAt(m, 0.5f * v[0] - abs(m.p.y));
+        m.p = turned(m.p, float3(0, 1, 0), -layer * v[2]); m.p.x -= v[1]; return m;
+    }
+    // Words: axis, radius, half a cell's angle, the least a chord of one is for its arc.
+    static Warp mapRing(Warp m, constant float* v) {
+        const float3 n = float3(v[0], v[1], v[2]); const bool tilted = n.y < 0.999999f; const float3 q = tilted ? toUpright(m.p, n, false) : m.p;
+        const float r = max(length(q.xz), 1e-6f); float a = any(q.xz != 0.0f) ? atan2(q.z, q.x) : 0.0f; a -= 2.0f * v[4] * round(a / (2.0f * v[4]));
+        tearAt(m, r * sin(clamp(v[4] - abs(a), 0.0f, 0.5f * M_PI_F)));
+        // Closer to the axis than this the law would stop every ray. Only a shape that reaches the axis can be there.
+        const float near = v[3] / v[5], at = max(r, 0.125f * near); radial(m, float3(0), m.p, at, max(near / at, 1.0f), true, r - near);
+        m.p = float3(r - v[3], q.y, v[3] * a); if (tilted) m.p = toUpright(m.p, n, true); return m;
+    }
+    // Words: what is added, passes.
+    static Warp mapSquares(Warp m, constant float* v) {
+        float2 z = m.p.xy; Warp flat = m;
+        for (int i = 0; i < int(v[2]); ++i) {
+            const float r = length(z), k = max(2.0f * r, 0.5f); tearAt(flat, abs(4.0f - r)); if (r > 4.0f) break;
+            flat.c += flat.s / k; flat.s *= k; flat.free = 0.0f; z = float2(z.x * z.x - z.y * z.y, 2.0f * z.x * z.y) + float2(v[0], v[1]);
+        }
+        flat.p = float3(z, m.p.z); flat.s = max(flat.s, m.s); return flat;
+    }
+    // Words: power, where it stops. Adds `add`, which moves with the point when `starts`.
+    static Warp bulb(Warp m, float n, float limit, float3 add, bool starts) {
+        const float r = length(m.p), k = max(r, 0.5f); tearAt(m, abs(limit - r)); if (r > limit) return m;
+        const float up = n * asin(clamp(m.p.z / max(r, 1e-12f), -1.0f, 1.0f)), about = any(m.p.xy != 0.0f) ? n * atan2(m.p.y, m.p.x) : 0.0f;
+        float cu, ca; const float su = sincos(up, cu), sa = sincos(about, ca), grown = pow(k, n - 1.0f);
+        m.p = pow(r, n) * float3(cu * ca, cu * sa, su) + add;
+        m.c += m.s * n / k; m.free = 0.0f; m.s = m.s * n * grown + (starts ? 1.0f : 0.0f); return m;   // (feedback_bend)
+    }
+    static Warp mapBulbStep(Warp m, constant float* v, float3 from) { return bulb(m, v[0], v[1], from, true); }
+    // Words: what is added, power, where it stops.
+    static Warp mapBulb(Warp m, constant float* v) { return bulb(m, v[3], v[4], float3(v[0], v[1], v[2]), false); }
+    // Words: log of the ratio, phase, axis, turn for each ring.
     static Warp mapSpiral(Warp m, constant float* v, thread Across& x) {
         const float r = length(m.p); if (r < 1e-10f) return m;
         const float3 axis = float3(v[2], v[3], v[4]); float o; const float n = ringAcross(m, r, v[0], v[1], x, o), k = exp(-o * v[0]), k2 = exp(-n * v[0]);

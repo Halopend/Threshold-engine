@@ -242,6 +242,10 @@ An operation states one thing: how much it grows a ball. The rest follows.
 | Bend | `√(1 + (1 + k·abs(a))²)` | `bend_dist_le` |
 | Inversion | `R² / (r·(r − ρ))`, for a ball that does not reach the centre | `inversion_dist_le` |
 | Vortex | `1 + 1.5·abs(turn)/R ·` the smaller of the distance from the axis and `R` | `vortex_dist_le` |
+| Moved in or out | `1 + L` for a move that changes at most `L` per unit of radius and is nothing in the middle | `radial_shift_le` |
+| Never both | Two bumps that are never both there change no faster than one of them. So Compression Shells stretches by `1 + amount` | `apart_le` |
+| Pinch and Bulge | `1 + abs(amount)` | `pinch_dist_le` |
+| Turn through the fourth dimension | Is an inversion, then a mirror, so it needs no code of its own | `turn4_eq` |
 
 ### Tears
 
@@ -267,6 +271,10 @@ A tear is where a repeat jumps to its next copy, or an iteration stops.
 | Tear after a chain | A step of `g / (S + C·g)` does not reach a tear at distance `g` | `carried_to_cut` |
 | Bend and feedback | Adding the starting point adds the starting `S` and keeps `C` | `carried_feedback` |
 | Free reach | Outside a fold, a step that does not reach it needs no bend | `radial_free` |
+| Falloff | What moves only inside a ball is, from outside it, a radial fold of factor 1 | `falloff_carried` |
+| Power, carried | Stretch `n·kⁿ⁻¹` and bend `n / k`, for `k` at least the point's size | `power_carried` |
+| Square, carried | Stretch `k` and bend `1 / k`, for `k` at least twice the point's size | `square_carried` |
+| Ring, carried | Unrolled at radius `r`: the larger of 1 and `R / (σ·r)`, and bend `1 / r` | `ring_carried` |
 
 ### How many iterations a step needs
 

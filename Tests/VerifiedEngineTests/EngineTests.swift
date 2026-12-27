@@ -464,9 +464,16 @@ struct EngineTests {
         #expect(near(moved(p, chain([.init(kind: 20, strength: 90, p1: 0, p2: 0, axis: SIMD3(0, 2, 0))])), SIMD3(-1.3, 0.4, 0.7)))
         #expect(near(moved(p, chain([.init(kind: 21, strength: 0.5, p1: 0, p2: 0, axis: SIMD3(2, -2, 4))])), SIMD3(0.3, -0.6, 0.7)))
         #expect(near(moved(p, chain([.init(kind: 18, strength: 1, p1: 0, p2: 0, axis: SIMD3(0, 0, 0.4))])), moved(p, [.init(.mirrors(p: 5, q: 3, turn: 0.4))])))
+        // A turn through the fourth dimension, against the app's formula for it.
+        let half = 35 * Double.pi / 180, a = simd_normalize(SIMD3(0.2, 1, 0.3)), y = p / 1.1, c = cos(half), s = sin(half)
+        #expect(near(moved(p, chain([.init(kind: 29, strength: 70, p1: 1.1, p2: 0, axis: SIMD3(0.2, 1, 0.3))])), 1.1 * (y - a * (2 * simd_dot(y, a) * s * s + (simd_length_squared(y) - 1) * s * c)) / simd_length_squared(c * a - s * y)))
+        #expect(chain([.init(kind: 0, strength: 0, p1: 0, p2: 0, axis: one)]).isEmpty)
+        // A step that adds its starting point starts at its group, so nothing may come before that.
+        var late = [TransformStep(kind: 15, strength: 1.5, p1: 0, p2: 0, axis: one), .init(kind: 27, strength: 2, p1: 2, p2: 0, axis: one)]; late[1].group = "b"
+        #expect(TransformStep.chain(late).missing == 1 && TransformStep.chain([late[1]]).missing == 0)
         // A group's steps run together, and a step the engine lacks is counted.
         var group = [TransformStep(kind: 16, strength: 1, p1: 0, p2: 0, axis: -0.5 * one), .init(kind: 15, strength: 1.5, p1: 0, p2: 0, axis: one)]; for i in group.indices { group[i].group = "a"; group[i].passes = 3 }
-        #expect(chain(group).count == 6); #expect(TransformStep.chain(group + [.init(kind: 0, strength: 1, p1: 0, p2: 0, axis: one)]).missing == 1)
+        #expect(chain(group).count == 6); #expect(TransformStep.chain(group + [.init(kind: 99, strength: 1, p1: 0, p2: 0, axis: one)]).missing == 1)
     }
 
     @Test("Formulas live side by side, and only a new file compiles")
@@ -623,7 +630,32 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
         for t in maps {
             let amount = min(max(Double(t.amount), 0), 1); var q = p
             switch t.map {
-            case .inversion(let c, let r): let v = p - d(c); q = d(c) + v * min(max(Double(r * r) / simd_length_squared(v), 0.05), 20)
+            case .inversion(let c, let r, let isLimited): let v = p - d(c), k = Double(r * r) / simd_length_squared(v); q = d(c) + v * (isLimited ? min(max(k, 0.05), 20) : k)
+            case .tubeFold(let i, let o, let axis):
+                let n = simd_normalize(d(axis)), along = simd_dot(p, n) * n, r = simd_length(p - along); q = r < Double(o) ? along + (p - along) * pow(Double(o) / max(r, Double(i)), 2) : p
+            case .twist(let axis, let turn): p = about(p, d(axis), Double(turn) * simd_dot(p, simd_normalize(d(axis)))); continue
+            case .bend(let axis, let turn):
+                let n = simd_normalize(d(axis)), a = simd_dot(p, n), away = p - a * n, r = simd_length(away); p = away + a * (cos(Double(turn) * r) * n + sin(Double(turn) * r) * away / r); continue
+            case .ripple(let axis, let height, let frequency, let phase): let n = simd_normalize(d(axis)); p += Double(height) * sin(simd_dot(p, n) * Double(frequency) + Double(phase)) * n; continue
+            case .vortex(let axis, let turn, let radius): let s = min(simd_length(p) / Double(radius), 1); p = about(p, d(axis), Double(turn) * (1 - s * s * (3 - 2 * s))); continue
+            case .pinch(let c, let radius, let a): let v = p - d(c), s = max(1 - simd_length(v) / Double(radius), 0); p -= Double(a) * s * s * v; continue
+            case .compression(let radius, let width, let core, let a):
+                let r = simd_length(p); var to = r
+                for (k, at) in [1 - 0.5.squareRoot(), (3 - 5.0.squareRoot()) / 2, (5.0.squareRoot() - 1) / 2, 1].enumerated() {
+                    let middle = at * Double(radius), wide = middle * Double(width), s = min(max((abs(r - middle) / wide - Double(core)) / Double(1 - core), 0), 1)
+                    to += (k % 2 == 0 ? 1 : -1) * Double(a) * wide * Double(1 - core) / 1.5 * (1 - s * s * (3 - 2 * s))
+                }
+                p *= max(to, 1e-5) / r; continue
+            case .helix(let rise, let radius, let turn): let k = (p.y / Double(rise)).rounded(); p = about(p - SIMD3(0, k * Double(rise), 0), SIMD3(0, 1, 0), -k * Double(turn)) - SIMD3(Double(radius), 0, 0); continue
+            case .ring(let axis, let radius, let copies):
+                let up = simd_quatd(from: simd_normalize(d(axis)), to: SIMD3(0, 1, 0)), v = up.act(p), cell = 2 * Double.pi / Double(copies), a = remainder(atan2(v.z, v.x), cell)
+                p = up.inverse.act(SIMD3(hypot(v.x, v.z) - Double(radius), v.y, Double(radius) * a)); continue
+            case .squares(let add, let passes):
+                for _ in 0..<passes where hypot(p.x, p.y) <= 4 { p = SIMD3(p.x * p.x - p.y * p.y + Double(add.x), 2 * p.x * p.y + Double(add.y), p.z) }
+                continue
+            case .bulbStep(let n, let limit, let add):
+                let r = simd_length(p); if r > Double(limit) { continue }
+                let up = Double(n) * asin(p.z / r), side = Double(n) * atan2(p.y, p.x); p = pow(r, Double(n)) * SIMD3(cos(up) * cos(side), cos(up) * sin(side), sin(up)) + (add.map(d) ?? p0); continue
             case .sphereFold(let i, let o): let r = simd_length(p); q = r < Double(o) ? p * pow(Double(o) / max(r, Double(i)), 2) : p
             case .projection(let r): q = p * (Double(r) / simd_length(p))
             case .boxFold(let l, let repeats):
@@ -683,6 +715,14 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
         ("icosahedron", [.init(.mirrors(p: 5, q: 3, turn: 0.4))]), ("prism", [.init(.mirrors(p: 2, q: 7, turn: 0))]), ("honeycomb", [.init(.honeycomb(p: 5, q: 3, r: 4, size: 3.2, turn: 0.5), amount: 0.7)]),
         ("tiling", [.init(.tiling(cell: SIMD3(1.1, 0, 1.4), mirrored: false))]), ("mirrored tiling", [.init(.tiling(cell: SIMD3(1.1, 0.9, 1.4), mirrored: true), amount: 0.8)]),
         ("mandelbox steps", [.init(.mandelboxStep(limit: 1, inner: 0.5, outer: 1, scale: 1.8)), .init(.mandelboxStep(limit: 1, inner: 0.5, outer: 1, scale: 1.8))]),
+        ("tube fold", [.init(.tubeFold(inner: 0.5, outer: 1.2, axis: SIMD3(0.2, 1, 0.3)), amount: 0.8)]), ("twist", [.init(.twist(axis: SIMD3(0.2, 1, 0), turn: 1.8))]), ("bend", [.init(.bend(axis: SIMD3(0, 1, 0.3), turn: 0.9))]),
+        ("ripple", [.init(.ripple(axis: SIMD3(1, 0.5, 0), height: 0.15, frequency: 6, phase: 0.4))]), ("vortex", [.init(.vortex(axis: SIMD3(0, 1, 0.5), turn: 2.5, radius: 1.1))]),
+        ("pinch", [.init(.pinch(centre: SIMD3(0.3, 0.3, 0.2), radius: 0.9, amount: 0.8))]), ("bulge", [.init(.pinch(centre: SIMD3(0.4, 0.2, 0.2), radius: 0.8, amount: -1.2))]),
+        ("compression shells", [.init(.compression(radius: 0.9, width: 0.12, core: 0.5, amount: 1.4))]), ("helix", [.init(.helix(rise: 0.7, radius: 0.9, turn: 0.8))]),
+        ("ring", [.init(.ring(axis: SIMD3(0.3, 1, 0), radius: 1.1, copies: 5))]), ("ring of one", [.init(.ring(axis: SIMD3(0, 1, 0), radius: 0.8, copies: 1))]),
+        ("squares", [.init(.squares(add: SIMD2(-0.4, 0.3), passes: 3))]), ("bulb steps", (0..<2).map { _ in Transform(.bulbStep(power: 3, limit: 2, add: nil)) }), ("bulb step with a constant", [.init(.bulbStep(power: 8, limit: 2, add: SIMD3(0.2, -0.1, 0.3)))]),
+        ("a turn through the fourth dimension", TransformStep(kind: 29, strength: 70, p1: 1.1, p2: 0, axis: SIMD3(0.2, 1, 0.3)).transforms!),
+        ("twist after a tear", [.init(.tiling(cell: SIMD3(1.3, 0, 1.3), mirrored: false)), .init(.helix(rise: 0.8, radius: 0.2, turn: 0.5)), .init(.twist(axis: SIMD3(0, 1, 0), turn: 0.9))]),
         ("plane fold", [.init(.planeFold(normal: SIMD3(1, 0.4, -0.3), distance: 0.2))]),
         ("fold and scale, three times", (0..<3).flatMap { _ in [Transform(.mengerFold), .init(.planeFold(normal: SIMD3(0, 0, 1), distance: 0.3)), .init(.similarity(scale: 1.5, rotation: simd_quatf(angle: 0.3, axis: SIMD3(0, 1, 0)), move: SIMD3(-0.7, -0.5, -0.4))), .init(.scale(0.9))] }),
         // Scales and moves that pass every fold with fixed axes, and a turn that passes only the planes.
@@ -778,7 +818,7 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
     }
 
     func check(_ name: String, _ maps: [Transform], solved: Bool) throws {
-        let isFar = ["inversion", "sphere fold", "scale repeat", "spiral"].contains(name)
+        let isFar = ["inversion", "sphere fold", "tube fold", "scale repeat", "spiral"].contains(name)
         // Further out and larger where the transform would leave only a speck of it.
         let centre = isFar ? SIMD3(1.0, 0.5, 0.4) : SIMD3(0.35, 0.3, 0.25), size = isFar ? 0.55 : 0.3
         let ball = Formula(function: "offBall", source: "static float offBall(float3 p, constant float* v) { return length(p - float3(v[0], v[1], v[2])) - v[3]; }", values: [centre.x, centre.y, centre.z, size].map(Float.init), container: 2.2)
@@ -940,7 +980,7 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
         #expect(file.missing.isEmpty && file.scene.nodes[0].transforms.count == 7)
         #expect(try scene(#"{},{"combine":"subtract"}"#).missing == ["a level that subtracts"])
         #expect(try scene("", #"{"type":13,"strength":1,"p1":0,"p2":0,\#(group),"groupMode":"mandelbox"}"#).missing == ["1 space transform"])
-        #expect(try scene("", #"{"type":0,"strength":1,"p1":0,"p2":0}"#).missing == ["1 space transform"])
+        #expect(try scene("", #"{"type":27,"strength":2.5,"p1":2,"p2":0}"#).missing == ["1 space transform"])   // only whole powers
     }
 
     @Test("Locking changes the program and not the picture, and an unlocked scene still changes freely")

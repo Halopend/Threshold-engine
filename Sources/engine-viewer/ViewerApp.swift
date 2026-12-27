@@ -201,6 +201,17 @@ private extension SpaceMap {
         switch self {
         case .inversion: "Sphere Inversion"
         case .sphereFold: "Sphere Fold"
+        case .tubeFold: "Tube Fold"
+        case .twist: "Twist"
+        case .bend: "Bend"
+        case .ripple: "Ripple"
+        case .vortex: "Vortex"
+        case .pinch: "Pinch/Bulge"
+        case .compression: "Compression Shells"
+        case .helix: "Helical Repeat"
+        case .ring: "Ring Wrap"
+        case .squares: "Julia Step"
+        case .bulbStep: "Mandelbulb Step"
         case .projection: "Sphere Projection"
         case .boxFold(_, let repeats): repeats ? "Hall of Mirrors" : "Box Fold"
         case .mengerFold: "Menger Fold"
@@ -218,7 +229,7 @@ private extension SpaceMap {
         case .mandelboxStep: "Mandelbox Step"
         }
     }
-    var hasAmount: Bool { switch self { case .scale, .similarity, .spiralRepeat, .mandelboxStep: false; default: true } }
+    var hasAmount: Bool { switch self { case .scale, .similarity, .spiralRepeat, .mandelboxStep, .twist, .bend, .ripple, .vortex, .pinch, .compression, .helix, .ring, .squares, .bulbStep: false; default: true } }
 }
 
 /// One level's colour, and the colour it pulses to.

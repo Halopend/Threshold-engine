@@ -8,10 +8,12 @@ private let uprights = Mutex<[SIMD2<Int>: (kind: Int, wall: SIMD3<Double>)]>([:]
 /// A change of space, applied to a node's own space before its shape. The kind is structure, and its
 /// numbers are values. Each keeps the step rule proven for it, named here.
 public enum SpaceMap: Sendable {
-    /// Turns space inside out through a sphere. The stretch stays between 1/20 and 20. (limited_inversion)
-    case inversion(centre: SIMD3<Float>, radius: Float)
+    /// Turns space inside out through a sphere. The stretch stays between 1/20 and 20, or so far apart that nothing shows. (limited_inversion)
+    case inversion(centre: SIMD3<Float>, radius: Float, isLimited: Bool = true)
     /// Leaves the outside alone, turns the shell inside out, magnifies the core. (sphereFold_isRadial)
     case sphereFold(inner: Float, outer: Float)
+    /// The same, but only across an axis: a tube. (across_axis)
+    case tubeFold(inner: Float, outer: Float, axis: SIMD3<Float>)
     /// Draws every point towards a ball of this radius around the middle. (projection_isRadial)
     case projection(radius: Float)
     /// Folds each axis back past its limit, once, or for ever. (per_axis, mirror_wave)
@@ -39,10 +41,37 @@ public enum SpaceMap: Sendable {
     case similarity(scale: Float, rotation: simd_quatf, move: SIMD3<Float>)
     /// A mirror anywhere: what lies behind it is folded in front. (offset_mirror)
     case planeFold(normal: SIMD3<Float>, distance: Float)
+    /// Turned about an axis, further along it by this angle for each unit. (twist_dist_le)
+    case twist(axis: SIMD3<Float>, turn: Float)
+    /// Bowed around an axis, by this angle for each unit away from it. (bend_dist_le)
+    case bend(axis: SIMD3<Float>, turn: Float)
+    /// Moved to and fro along an axis. (ripple_dist_le)
+    case ripple(axis: SIMD3<Float>, height: Float, frequency: Float, phase: Float)
+    /// Turned about an axis inside a ball, most in its middle. (vortex_dist_le, falloff_carried)
+    case vortex(axis: SIMD3<Float>, turn: Float, radius: Float)
+    /// Drawn to a point, or pushed off it, inside a ball. (pinch_dist_le, falloff_carried)
+    case pinch(centre: SIMD3<Float>, radius: Float, amount: Float)
+    /// Four thin shells in a ball of this radius, each pushed outwards or inwards. (radial_shift_le, apart_le, falloff_carried)
+    case compression(radius: Float, width: Float, core: Float, amount: Float)
+    /// Layers for ever, each turned a little further and moved off the vertical axis. Tears between them. (same_cell)
+    case helix(rise: Float, radius: Float, turn: Float)
+    /// A ring around an axis, unrolled, with this many copies. Tears between them. Near the axis the step is a guess that a shape
+    /// narrower than the ring never tests. (ring_carried)
+    case ring(axis: SIMD3<Float>, radius: Float, copies: Int)
+    /// Square, then add, over and over, across the third axis. Stops 4 away, where it tears. (square_carried)
+    case squares(add: SIMD2<Float>, passes: Int)
+    /// One turn of the Mandelbulb, and the point the transforms started from, or a constant. Tears at `limit`, where it
+    /// stops. The step is the usual one, for the distance from the middle only (power_carried): near its axis it is a
+    /// guess, as in the Mandelbulb itself. (flat_bulb_grows)
+    case bulbStep(power: Int, limit: Float, add: SIMD3<Float>?)
     /// One turn of the Mandelbox: box fold, sphere fold, scale, and the point the transforms started from. (carried_feedback)
     case mandelboxStep(limit: Float, inner: Float, outer: Float, scale: Float)
 
-    var tears: Bool { switch self { case .scaleRepeat, .spiralRepeat, .tiling(_, false): true; default: false } }
+    var tears: Bool { switch self { case .helix, .ring, .squares, .bulbStep: true; default: looksAcross } }
+    /// Whether a ray can look at the other side of its nearest tear. (look_across)
+    var looksAcross: Bool { switch self { case .scaleRepeat, .spiralRepeat, .tiling(_, false): true; default: false } }
+    /// Whether it adds the point where the transforms started.
+    var usesStart: Bool { switch self { case .mandelboxStep, .bulbStep(_, _, nil): true; default: false } }
 
     /// Whether it is made of mirrors and similarities only, so that a ray stays straight between them. (folded_piece)
     var keepsRaysStraight: Bool {
@@ -104,8 +133,24 @@ public enum SpaceMap: Sendable {
             return (4 * rounds + (third ? 2 : 0), n)
         }
         switch self {
-        case .inversion(let c, let r): return ("mapInversion", list(c) + [r * r, t])
+        case .inversion(let c, let r, let isLimited): return ("mapInversion", list(c) + [r * r, t, isLimited ? 20 : 1e6])
         case .sphereFold(let a, let b): return ("mapSphereFold", [a * a, b * b, t])
+        case .tubeFold(let a, let b, let n): return ("mapTube", [a * a, b * b, t] + list(unit(n)))
+        case .twist(let n, let turn): return ("mapTwist", list(unit(n)) + [turn])
+        case .bend(let n, let turn): return ("mapBend", list(unit(n)) + [abs(turn)])
+        case .ripple(let n, let height, let frequency, let phase): return ("mapRipple", list(unit(n)) + [height, frequency, phase])
+        case .vortex(let n, let turn, let r): return ("mapVortex", list(unit(n)) + [turn, r])
+        case .pinch(let c, let r, let a): return ("mapPinch", list(c) + [r, a])
+        case .compression(let r, let width, let core, let a): return ("mapCompression", [r, width, core, a])
+        case .helix(let rise, let r, let turn): return ("mapHelix", [rise, r, turn])
+        case .ring(let n, let r, let copies):
+            // Straight down is the one direction the shader's turn cannot start from. The last word is the least a chord
+            // of one cell is, for its arc.
+            var up = unit(n); if up.y < -0.999999 { up = simd_normalize(SIMD3(1e-3, up.y, 0)) }
+            let half = Float.pi / Float(max(copies, 1)), least = min(half, .pi / 2)
+            return ("mapRing", list(up) + [r, half, sin(least) / least])
+        case .squares(let add, let passes): return ("mapSquares", [add.x, add.y, Float(passes)])
+        case .bulbStep(let n, let limit, let add): return add.map { ("mapBulb", list($0) + [Float(n), limit]) } ?? ("mapBulbStep", [Float(n), limit])
         case .projection(let r): return ("mapProjection", [max(r, 0), min(t, 0.98)])
         case .boxFold(let l, let repeats): return ("mapBox<\(repeats)>", list(simd_max(l, SIMD3(repeating: 0.01))) + [t])
         case .mengerFold: return ("mapMenger", [t])

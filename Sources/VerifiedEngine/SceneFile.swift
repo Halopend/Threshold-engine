@@ -185,7 +185,7 @@ public struct SceneFile: Sendable {
         func shape(_ kind: String, _ a: Float, _ b: Float) -> Shape? {
             let size = max(a, 0.001), reach = Float(0.85065080835204 * (15 - 6 * 5.0.squareRoot()).squareRoot())   // its faces are this much nearer than its size
             return switch kind {
-            case "sphere", "mandelboxSeed": (nil, .ball, size)
+            case "sphere", "mandelboxSeed", "mandelbulbSeed": (nil, .ball, size)
             case "box" where b <= 0: (.cube, .solid(corner: 2), size * Float(3).squareRoot())
             case "octahedron": (.cube, .solid(corner: 0), size)
             case "rhombicDodecahedron": (.cube, .solid(corner: 1), size)
@@ -195,7 +195,7 @@ public struct SceneFile: Sendable {
             default: nil
             }
         }
-        let kinds = [0: "sphere", 1: "box", 3: "octahedron", 4: "mandelboxSeed", 10: "tetrahedron", 11: "icosahedron", 12: "dodecahedron", 23: "rhombicDodecahedron"], number = Int(values[0].rounded())
+        let kinds = [0: "sphere", 1: "box", 3: "octahedron", 4: "mandelboxSeed", 10: "tetrahedron", 11: "icosahedron", 12: "dodecahedron", 13: "mandelbulbSeed", 23: "rhombicDodecahedron"], number = Int(values[0].rounded())
         guard let kind = kinds[number], let scene = shape(kind, values[1], values[2]) else { throw Problem.noFormula("plain solid \(number)") }
         var lost = values[3] > 0.5 ? ["Hollow"] : [], shapes = [scene], levels: [PolytopeRepeat.Level] = [], gaps: [Float] = [], drawn = [true]
         func lose(_ what: String) { if !lost.contains(what) { lost.append(what) } }
