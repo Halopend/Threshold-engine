@@ -5,7 +5,7 @@ enum ShaderLibrary {
     static let common = """
     #include <metal_stdlib>
     using namespace metal;
-    struct Frame { float4 eye, viewer, right, up, forward, light, lightRight, lightUp, marched, clearing; float reach, far; uint2 size; uint lightCells; float step; uint shadows; float hitSize; uint steps, passes; float corners, unit; float4 spot, grid, bounds, edge; };
+    struct Frame { float4 eye, viewer, right, up, forward, light, lightRight, lightUp, marched, clearing; float reach, far; uint2 size; uint lightCells; float step; uint shadows; float hitSize; uint steps, passes; float corners, unit; float4 spot, grid, bounds, edge; float countedSteps, nearnessFade; };
     // How far `p` is outside a solid of this radius around the middle: a ball at 0, a cube at 1 and what lies between, then a
     // tetrahedron, an octahedron at 4, an icosahedron and a dodecahedron. Flat faces are the furthest of their planes, so no
     // step of it goes too far. (Clear.to_face)
@@ -821,12 +821,17 @@ enum ShaderLibrary {
     // A block of rays must stop before any of its rays could begin to count.
     // `SHARED`: a block counts along its own middle ray instead, and hands the count down with its depth, so it can go as far
     // as in a scene that counts nothing. The count of a ray then differs by what the gap to that middle ray is worth: a look,
-    // never a hit. Not where steps are counted: those come in whole numbers, and blocks show in them.
+    // never a hit. `SHARED` is 2 where steps are counted: a block then stops early as well, and hands down how many steps its
+    // rays would have taken so far. Steps count in parts, so neither blocks nor the last step before a landing show.
     // `WORDS` is how many numbers a block hands down: its depth, and then the count.
     #if PASSING
     constant float kNear = 0.04f, kPixels = 3.0f;
     #endif
-    #if PASSING && !SHARED
+    #if PASSING
+    // How much of what is this far off still counts, as if seen through a fog that begins a little way out.
+    static float seen(float t, constant Frame& f) { return min(exp(1.5f - 2.0f * t * f.nearnessFade), 1.0f); }
+    #endif
+    #if PASSING && SHARED != 1
     #define NEARNESS(USUAL, GAP) max(USUAL, kNear * f.unit + (GAP))
     #else
     #define NEARNESS(USUAL, GAP) (USUAL)
@@ -855,8 +860,12 @@ enum ShaderLibrary {
             if (e < NEARNESS(3.0f * gap, gap)) break;
     #if PASSING && SHARED
             // As a single ray counts, for the share of its step that this shorter one is.
+    #if SHARED == 2
+            passing += min(e - gap, f.far - t) / e;
+    #else
             const float touch = max(0.0008f * t + 0.0005f * f.unit, kPixels * look.pixel / float(pass.block) * t);
-            passing += (e - gap) / e * max(kNear - e / f.unit, 0.0f) * min(e / touch, 1.0f);
+            passing += (e - gap) / e * max(kNear - e / f.unit, 0.0f) * min(e / touch, 1.0f) * seen(t, f);
+    #endif
     #endif
             t += e - gap;
         }
@@ -932,7 +941,7 @@ enum ShaderLibrary {
     #endif
                          uint2 id [[thread_position_in_grid]]) {
     #if PASSING
-        float passing = 0, before = 0, last = 0, over = 1; int taken = 0;
+        float passing = 0, before = 0, last = 0, over = 1, taken = 0, step = 0;
     #endif
         const Aim look = aim(id, 1, f, edges); const float3 eye = f.eye.xyz, rd = look.rd, light = f.light.xyz; const float pixel = look.pixel;
         int owner; SolvedHit hit = solveAll(eye, rd, a, owner);
@@ -940,7 +949,9 @@ enum ShaderLibrary {
             float t = 0; bool landed = false;
             if (pass.parent) {
                 uint2 q = id / pass.parent; const uint k = WORDS * (q.y * ((f.size.x + pass.parent - 1) / pass.parent) + q.x); t = in[k];
-    #if PASSING && SHARED
+    #if PASSING && SHARED == 2
+                taken = in[k + 1];
+    #elif PASSING && SHARED
                 passing = before = in[k + 1];
     #endif
             }
@@ -958,14 +969,14 @@ enum ShaderLibrary {
                     const float touching = f.hitSize * pixel * t * f.step;
                     if (e < touching) {
     #if PASSING
-                        before -= last * (touching - e) / (over + touching - e);
+                        const float spare = (touching - e) / (over + touching - e); before -= last * spare; taken -= step * spare;
     #endif
                         landed = true; break;
                     }
     #if PASSING
-                    const float near = 0.0008f * t, touch = max(near + 0.0005f * f.unit, kPixels * pixel * t), counted = max(kNear - e / f.unit, 0.0f);
+                    const float near = 0.0008f * t, touch = max(near + 0.0005f * f.unit, kPixels * pixel * t), counted = max(kNear - e / f.unit, 0.0f) * seen(t, f);
                     last = counted * clamp(1.5f * e / max(near, 1e-9f) - 1.0f, 0.0f, 1.0f); over = e - touching;
-                    passing += counted * min(e / touch, 1.0f); before += last; taken += e > touch;
+                    passing += counted * min(e / touch, 1.0f); before += last; step = min(e / touch, 1.0f); taken += step * min((f.far - t) / e, 1.0f);
     #endif
                     t += kTears ? min(e, tear + 0.25f * pixel * t + 1e-5f) : e;   // to the tear, and just across (step_to_cut)
                 }
@@ -989,7 +1000,7 @@ enum ShaderLibrary {
         }
         out[id.y * f.size.x + id.x] = r;
     #if PASSING
-        passed[id.y * f.size.x + id.x] = half2(half(0.25f * (owner < 0 ? passing : before)), half(min(float(taken) / 100.0f, 1.0f)));
+        passed[id.y * f.size.x + id.x] = half2(half(0.25f * (owner < 0 ? passing : before)), half(min(taken / f.countedSteps, 1.0f)));
     #endif
     }
     """
