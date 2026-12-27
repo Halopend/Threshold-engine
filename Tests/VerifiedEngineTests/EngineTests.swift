@@ -602,6 +602,31 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
         #expect(throws: FormulaFile.Problem.self) { try AtmosphereFile(contentsOf: Self.engine.appending(path: "Formulas/Kleinian.threshfx")) }
     }
 
+    /// The count is a look, so a block may make it for its rays. What it may not do is move what they hit.
+    @Test("Blocks of rays can count the glow for their rays: the same hits, and nearly the same glow")
+    func sharedGlow() throws {
+        var scene = Scene(nodes: [Node(.formula(.mandelbox()), placement: Placement(scale: 0.3))]); scene.sky = .zero
+        let camera = Camera(eye: SIMD3(0, 0, 3.2)), renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!), side = 512
+        func draw(_ shares: Bool) throws -> (colors: [SIMD4<UInt8>], hits: [Record]) {
+            var options = Renderer.Options(castsShadows: false); options.sharesPassing = shares
+            try renderer.render(scene, camera: camera, width: side, height: side, options: options)
+            return (Array(UnsafeBufferPointer(start: renderer.picture.contents().assumingMemoryBound(to: SIMD4<UInt8>.self), count: side * side)),
+                    Array(UnsafeBufferPointer(start: renderer.records.contents().assumingMemoryBound(to: Record.self), count: side * side)))
+        }
+        scene.atmospheres = [Self.atmospheres[1].atmosphere([0: 2])]
+        let alone = try draw(false), shared = try draw(true), hits = alone.hits.count { $0.owner != Record.nothing }
+        let moved = zip(alone.hits, shared.hits).count { ($0.owner == Record.nothing) != ($1.owner == Record.nothing) || abs($0.t - $1.t) > 0.02 * $0.t }
+        func light(_ c: [SIMD4<UInt8>]) -> Double { c.reduce(0.0) { $0 + Double($1.x) } / Double(c.count) }
+        let off = zip(alone.colors, shared.colors).reduce(0.0) { $0 + abs(Double($1.0.x) - Double($1.1.x)) } / Double(side * side)
+        #expect(hits > side * side / 10 && light(alone.colors) > 8, "there is a shape, and it glows")
+        #expect(Double(moved) < 0.005 * Double(hits), "\(moved) of \(hits) hits moved")
+        #expect(off < 6, "colours differ by \(off) of 255 on average")
+        #expect(abs(light(shared.colors) - light(alone.colors)) < 0.02 * light(alone.colors), "as bright")
+        // Steps come in whole numbers, and blocks would show in them. Such a scene keeps its program and its picture.
+        scene.atmospheres = [Self.atmospheres[2].atmosphere()]; let counted = try draw(false), compiles = renderer.geometryCompiles, same = try draw(true)
+        #expect(renderer.geometryCompiles == compiles && counted.colors == same.colors)
+    }
+
     /// The numbers are what the app's own code packs for the same files.
     @Test("Scenes open where the app opens them, and say what is not drawn", .enabled(if: hasApp))
     func scenes() throws {

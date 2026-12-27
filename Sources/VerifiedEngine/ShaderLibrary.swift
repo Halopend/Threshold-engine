@@ -817,24 +817,51 @@ enum ShaderLibrary {
     // grazes something and escapes keeps all it counted, or the halo would come loose from the edge. One that lands keeps only
     // what it counted before it first touched anything: the app ends such a ray there, and thin shapes would drown otherwise.
     // A block of rays must stop before any of its rays could begin to count.
+    // `SHARED`: a block counts along its own middle ray instead, and hands the count down with its depth, so it can go as far
+    // as in a scene that counts nothing. The count of a ray then differs by what the gap to that middle ray is worth: a look,
+    // never a hit. Not where steps are counted: those come in whole numbers, and blocks show in them.
+    // `WORDS` is how many numbers a block hands down: its depth, and then the count.
     #if PASSING
     constant float kNear = 0.04f, kPixels = 3.0f;
+    #endif
+    #if PASSING && !SHARED
     #define NEARNESS(USUAL, GAP) max(USUAL, kNear * f.unit + (GAP))
     #else
     #define NEARNESS(USUAL, GAP) (USUAL)
+    #endif
+    #if PASSING && SHARED
+    #define WORDS 2
+    #else
+    #define WORDS 1
     #endif
     // Shared rays: how far a whole block of pixels is clear. (Clear.of_neighbour)
     kernel void blocks(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], constant Pass& pass [[buffer(2)]],
                        device const float* in [[buffer(3)]], device float* out [[buffer(4)]], constant float* edges [[buffer(6)]], uint2 id [[thread_position_in_grid]]) {
         float t = 0;
-        if (pass.parent) { uint2 q = id * pass.block / pass.parent; t = in[q.y * ((f.size.x + pass.parent - 1) / pass.parent) + q.x]; }
+    #if PASSING && SHARED
+        float passing = 0;
+    #endif
+        if (pass.parent) {
+            uint2 q = id * pass.block / pass.parent; const uint k = WORDS * (q.y * ((f.size.x + pass.parent - 1) / pass.parent) + q.x); t = in[k];
+    #if PASSING && SHARED
+            passing = in[k + 1];
+    #endif
+        }
         const Aim look = aim(id, pass.block, f, edges); const float3 rd = look.rd; const float spread = look.spread;
         for (int i = 0; i < 300 && t < f.far; ++i) {
             float e = marchBlocks(f.eye.xyz + t * rd, f, a, kClears), gap = spread * t;
             if (e < NEARNESS(3.0f * gap, gap)) break;
+    #if PASSING && SHARED
+            // As a single ray counts, for the share of its step that this shorter one is.
+            const float touch = max(0.0008f * t + 0.0005f * f.unit, kPixels * look.pixel / float(pass.block) * t);
+            passing += (e - gap) / e * max(kNear - e / f.unit, 0.0f) * min(e / touch, 1.0f);
+    #endif
             t += e - gap;
         }
-        out[id.y * ((f.size.x + pass.block - 1) / pass.block) + id.x] = t;
+        const uint k = WORDS * (id.y * ((f.size.x + pass.block - 1) / pass.block) + id.x); out[k] = t;
+    #if PASSING && SHARED
+        out[k + 1] = passing;
+    #endif
     }
     // Shared shadow rays: the same from the light. Its rays run side by side, so a block keeps one
     // width at every depth (light_block). `out` is how deep each cell is clear, from the light's side
@@ -878,7 +905,7 @@ enum ShaderLibrary {
     // on. A pass of its own: few rays need it, and inside the geometry pass it slows them all.
     kernel void nearby(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], constant Pass& pass [[buffer(2)]],
                        device const float* in [[buffer(3)]], device Record* out [[buffer(4)]], constant float* edges [[buffer(6)]], uint2 id [[thread_position_in_grid]]) {
-        float t = 0; if (pass.parent) { uint2 q = id / pass.parent; t = in[q.y * ((f.size.x + pass.parent - 1) / pass.parent) + q.x]; }
+        float t = 0; if (pass.parent) { uint2 q = id / pass.parent; t = in[WORDS * (q.y * ((f.size.x + pass.parent - 1) / pass.parent) + q.x)]; }
         const Aim look = aim(id, 1, f, edges); const float3 eye = f.eye.xyz, rd = look.rd; const float pixel = look.pixel, stop = min(f.far, clearedReach(f)); Record r = { -1.0f, 0, kNothing, 0 }; int who = -1;
         for (int i = 0; i < int(f.steps) && t < stop; ++i) {
             float tear = 1e9f, e = marchAll(eye + t * rd, f, a, who, tear);
@@ -901,7 +928,12 @@ enum ShaderLibrary {
         int owner; SolvedHit hit = solveAll(eye, rd, a, owner);
         if (kFolds || kMarches) {
             float t = 0; bool landed = false;
-            if (pass.parent) { uint2 q = id / pass.parent; t = in[q.y * ((f.size.x + pass.parent - 1) / pass.parent) + q.x]; }
+            if (pass.parent) {
+                uint2 q = id / pass.parent; const uint k = WORDS * (q.y * ((f.size.x + pass.parent - 1) / pass.parent) + q.x); t = in[k];
+    #if PASSING && SHARED
+                passing = before = in[k + 1];
+    #endif
+            }
             if (kFolds && kClears) {   // what `nearby` found
                 const Record near = out[id.y * f.size.x + id.x]; t = max(t, clearedReach(f));
                 if (near.owner != kNothing && near.t < hit.t) { landed = true; hit.t = near.t; hit.normal = unpackNormal(near.normal); owner = int(near.owner); }

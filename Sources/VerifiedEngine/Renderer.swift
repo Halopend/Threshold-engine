@@ -49,6 +49,10 @@ public final class Renderer {
         public var isExact: Bool
         /// Reads soft shadows, and the wider part of dark corners, from a coarse grid of distances made each frame.
         public var bakesShade = true
+        /// Lets blocks of rays go on where an atmosphere counts how close rays pass: a block counts along its middle ray and
+        /// hands that down. Much faster in a scene with glow. The glow is then a little different from ray to ray.
+        /// A scene that counts steps is left as it is.
+        public var sharesPassing = false
         public init(strategy: Strategy = .solved, isExact: Bool = false, sharesRays: Bool = true, sharesShadows: Bool = true, castsShadows: Bool = true, hitSize: Float = 0.5, steps: Int = 1000, isLocked: Bool = false) {
             self.isLocked = isLocked; self.isExact = isExact
             self.hitSize = hitSize; self.steps = steps; self.castsShadows = castsShadows; self.strategy = strategy; self.sharesRays = sharesRays; self.sharesShadows = sharesShadows
@@ -85,7 +89,7 @@ public final class Renderer {
     private struct FrameKey: Equatable { let source: String, arena: [Float], frame: [UInt8], columns: [Float], rows: [Float], sharesRays: Bool, sharesShadows: Bool }
     /// What is kept for each eye.
     private struct Eye {
-        var width = 0, height = 0, key: FrameKey?, columns: [Float] = [], rows: [Float] = []
+        var width = 0, height = 0, words = 1, key: FrameKey?, columns: [Float] = [], rows: [Float] = []
         var records: MTLBuffer!, picture: MTLBuffer!, edges: MTLBuffer!, blocks: [MTLBuffer] = [], orbits: MTLBuffer!, passed: MTLBuffer?
     }
     private var eyes = [Eye()]
@@ -124,7 +128,7 @@ public final class Renderer {
 
     /// The scene with its programs, or nil while they are not built. Never compiles. Throws when they are known not to compile.
     public func ready(_ scene: Scene, options: Options = Options()) throws -> Ready? {
-        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked), key = Self.lookKey(scene)
+        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing), key = Self.lookKey(scene)
         let (program, look, failure) = built.withLock { ($0.programs[compiled.geometrySource], $0.looks[key], $0.failures[compiled.geometrySource] ?? $0.failures[Self.name(key)]) }
         if let failure { throw failure }
         guard let program, let look else { return nil }
@@ -134,7 +138,7 @@ public final class Renderer {
     /// The same, and builds what is missing. Other threads may draw meanwhile.
     @discardableResult
     public func prepare(_ scene: Scene, options: Options = Options()) throws -> Ready {
-        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked)
+        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing)
         return Ready(scene: scene, options: options, compiled: compiled, program: try program(compiled), look: try lookPipeline(scene))
     }
 
@@ -172,11 +176,11 @@ public final class Renderer {
         } catch { built.withLock { $0.failures[Self.name(key)] = error }; throw error }
     }
 
-    private func fit(_ i: Int, to view: EyeView) {
+    private func fit(_ i: Int, to view: EyeView, words: Int) {
         let w = view.width, h = view.height
-        if eyes[i].width != w || eyes[i].height != h {
-            eyes[i] = Eye(width: w, height: h, records: device.makeBuffer(length: w * h * MemoryLayout<Record>.stride, options: .storageModeShared), picture: device.makeBuffer(length: w * h * 4, options: .storageModeShared),
-                          blocks: Self.blockSizes.map { device.makeBuffer(length: ((w + Int($0) - 1) / Int($0)) * ((h + Int($0) - 1) / Int($0)) * 4, options: .storageModePrivate)! }, orbits: device.makeBuffer(length: w * h * 16, options: .storageModeShared))
+        if eyes[i].width != w || eyes[i].height != h || eyes[i].words != words {
+            eyes[i] = Eye(width: w, height: h, words: words, records: device.makeBuffer(length: w * h * MemoryLayout<Record>.stride, options: .storageModeShared), picture: device.makeBuffer(length: w * h * 4, options: .storageModeShared),
+                          blocks: Self.blockSizes.map { device.makeBuffer(length: ((w + Int($0) - 1) / Int($0)) * ((h + Int($0) - 1) / Int($0)) * 4 * words, options: .storageModePrivate)! }, orbits: device.makeBuffer(length: w * h * 16, options: .storageModeShared))
         }
         if eyes[i].columns != view.columns || eyes[i].rows != view.rows {   // a new buffer: the GPU may still read the last one
             let edges = view.columns + view.rows
@@ -214,7 +218,7 @@ public final class Renderer {
         // A surface may bring a sun of its own.
         var scene = ready.scene; let surface = Self.surface(scene), options = ready.options, compiled = ready.compiled, program = ready.program
         if let sun = surface?.sun, let place = scene.nodes.first?.placement { scene.light = simd_normalize(place.rotation.act(sun)) }
-        for (i, view) in views.enumerated() { fit(i, to: view) }
+        for (i, view) in views.enumerated() { fit(i, to: view, words: compiled.blockWords) }
         if compiled.countsPassing { for i in views.indices where eyes[i].passed == nil { eyes[i].passed = device.makeBuffer(length: eyes[i].width * eyes[i].height * 4, options: .storageModePrivate); eyes[i].key = nil } }
         let arena = SceneCompiler.pack(scene)
         precondition(arena.count == compiled.wordCount, "program and arena layout must match")

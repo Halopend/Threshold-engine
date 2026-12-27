@@ -15,6 +15,8 @@ public struct CompiledScene: Sendable {
     public let gathers: Bool
     /// Whether an atmosphere asks how close rays passed to surfaces.
     public let countsPassing: Bool
+    /// How many numbers a block of rays hands down: its depth, and the count when that is shared.
+    public let blockWords: Int
 }
 
 /// How nodes with an equation are drawn. `marched` exists to compare against.
@@ -22,10 +24,11 @@ public enum Strategy: Sendable { case solved, marched }
 
 public enum SceneCompiler {
     /// - Parameter isLocked: compile the values in as well. Faster to draw, but any change of a value compiles.
+    /// - Parameter sharesPassing: blocks of rays count how close they pass as well, for a scene whose atmospheres ask that and not for steps.
     /// - Parameter isExact: solve every repeat that can be, for exact edges. Marching is two to four times faster for repeats on
     ///   polytopes, but for cubes on the corners of cubes, and for solid repeats behind mirrors and similarities.
-    public static func compile(_ scene: Scene, strategy: Strategy = .solved, isExact: Bool = false, isLocked: Bool = false) -> CompiledScene {
-        let numbers = isLocked ? "kLocked" : "a.v"
+    public static func compile(_ scene: Scene, strategy: Strategy = .solved, isExact: Bool = false, isLocked: Bool = false, sharesPassing: Bool = false) -> CompiledScene {
+        let numbers = isLocked ? "kLocked" : "a.v", shares = sharesPassing && scene.readsPassing && !scene.readsSteps
         var layout: [NodeID: Range<Int>] = [:], next = 0
         var functions: [String: String] = [:], preludes: [String] = [], solve = "", occlude = "", march = "", blocks = "", rest = "", bent = "", bentHits = "", hasMarched = false, tears = false, orbits = "", alongside = ""
         for (index, node) in scene.nodes.enumerated() {
@@ -100,6 +103,7 @@ public enum SceneCompiler {
         let count = max(next, 1)
         let source = """
         #define PASSING \(scene.readsPassing ? 1 : 0)
+        #define SHARED \(shares ? 1 : 0)
         \(ShaderLibrary.common)
         struct Arena { float v[\(count)]; };
         \(isLocked ? "constant float kLocked[] = { \(pack(scene).map { $0.isFinite ? "\($0)f" : "0.0f" }.joined(separator: ", ")) };" : "")
@@ -139,7 +143,7 @@ public enum SceneCompiler {
         \(ShaderLibrary.geometryPasses)
         \(scene.palette == nil ? "" : ShaderLibrary.orbits(orbits, alongside))
         """
-        return CompiledScene(geometrySource: source, layout: layout, wordCount: count, hasMarchedNodes: hasMarched, marchesNearby: scene.clearing != nil && !bent.isEmpty, gathers: scene.palette != nil, countsPassing: scene.readsPassing)
+        return CompiledScene(geometrySource: source, layout: layout, wordCount: count, hasMarchedNodes: hasMarched, marchesNearby: scene.clearing != nil && !bent.isEmpty, gathers: scene.palette != nil, countsPassing: scene.readsPassing, blockWords: shares ? 2 : 1)
     }
 
     /// What a palette colours by, at a point of node `index`. A repeat's level is in the hit record already.

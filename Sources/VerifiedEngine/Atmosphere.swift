@@ -10,6 +10,8 @@ public struct Atmosphere: Sendable, Equatable {
     public var values: [Float]
     /// Whether it asks how close the ray passed to surfaces on its way, which the march then has to keep count of.
     public let readsPassing: Bool
+    /// Whether it asks how many steps the ray took. Those are whole numbers, which rays that start together would show.
+    public let readsSteps: Bool
     /// `// @graded`: it goes over the colours after their saturation and contrast, and after all atmospheres that do not. Light that is
     /// added then keeps the tint its file gives it.
     let followsGrade: Bool
@@ -29,7 +31,7 @@ public struct AtmosphereFile: Sendable, Identifiable {
         id = body.id; name = body.name; author = body.author; parameters = body.parameters(declaredIn: text); designations = EffectBody.designations(in: text)
         var values = [Float](repeating: 0, count: 16); for p in parameters { values[p.index] = p.initial }
         let function = "atmosphere_" + EffectBody.hash(entry + text)
-        made = Atmosphere(function: function, source: EffectBody.wrapped(text, function: function, entry: entry, input: "AtmosphereInput"), values: values, readsPassing: text.contains(/\.\s*(glow|steps)\b/),
+        made = Atmosphere(function: function, source: EffectBody.wrapped(text, function: function, entry: entry, input: "AtmosphereInput"), values: values, readsPassing: text.contains(/\.\s*(glow|steps)\b/), readsSteps: text.contains(/\.\s*steps\b/),
                           followsGrade: text.contains(/(?m)^\s*\/\/\s*@graded\b/))
     }
     public init(contentsOf url: URL) throws { try self.init(data: Data(contentsOf: url)) }
