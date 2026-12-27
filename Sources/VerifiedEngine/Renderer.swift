@@ -7,7 +7,8 @@ public struct Frame {
     var lightRight = SIMD4<Float>(), lightUp = SIMD4<Float>(), marched = SIMD4<Float>()
     /// The clearing: radius, squareness, fade, strength.
     var clearing = SIMD4<Float>()
-    var unused: Float = 0, far: Float = 200, size = SIMD2<UInt32>()
+    /// How far from the viewer the clearing still changes anything, squared.
+    var reach: Float = 0, far: Float = 200, size = SIMD2<UInt32>()
     var lightCells: UInt32 = 0
     /// The shortest step any formula asks for. Hits are as near as with full steps.
     var step: Float = 1
@@ -225,7 +226,7 @@ public final class Renderer {
         if let p = scene.palette { shared.passes = p.gathers || surface?.readsOrbit == true ? UInt32(max(p.passes, 1)) : 0; shared.corners = p.corners > 0 ? 1 : 0; shared.unit = p.unit; if p.softShadows { shared.shadows = 0; shared.spot = SIMD4(p.spot, options.castsShadows ? 1 : 2) }
             if let surface { if !surface.readsOpenness { shared.corners = 0 }; if !surface.readsShadows { shared.shadows = 0; shared.spot.w = 0 } } }
         if scene.palette == nil, let first = scene.nodes.first { shared.unit = first.placement.scale }
-        if let c = scene.clearing { shared.clearing = SIMD4(c.radius, min(max(c.squareness, 0), 6), max(c.fade, 1e-4), min(max(c.strength, 0), 1)) }
+        if let c = scene.clearing { shared.clearing = SIMD4(c.radius, min(max(c.squareness, 0), 6), max(c.fade, 1e-4), min(max(c.strength, 0), 1)); let reach = shared.clearing.x * (shared.clearing.y > 0 ? Float(3).squareRoot() : 1) + 2 * shared.clearing.z; shared.reach = reach * reach }
         if options.bakesShade, let p = scene.palette, let viewer = views.first?.viewer, shared.corners > 0 || shared.spot.w == 1 { shared.grid = Self.grid(around: viewer, in: SceneCompiler.marchedBounds(scene, strategy: .marched), unit: p.unit) }
         if let b = scene.bounds { shared.bounds = SIMD4(b.centre, b.radius); shared.edge = SIMD4(b.shape, max(b.fade, 0), b.fadesOut ? 1 : 0, 0) }
         shared.edge.w = scene.showsRoom ? 1 : 0

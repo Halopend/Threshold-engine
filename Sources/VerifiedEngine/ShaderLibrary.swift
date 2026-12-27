@@ -5,7 +5,7 @@ enum ShaderLibrary {
     static let common = """
     #include <metal_stdlib>
     using namespace metal;
-    struct Frame { float4 eye, viewer, right, up, forward, light, lightRight, lightUp, marched, clearing; float unused, far; uint2 size; uint lightCells; float step; uint shadows; float hitSize; uint steps, passes; float corners, unit; float4 spot, grid, bounds, edge; };
+    struct Frame { float4 eye, viewer, right, up, forward, light, lightRight, lightUp, marched, clearing; float reach, far; uint2 size; uint lightCells; float step; uint shadows; float hitSize; uint steps, passes; float corners, unit; float4 spot, grid, bounds, edge; };
     // How far `p` is outside a solid of this radius around the middle: a ball at 0, a cube at 1 and what lies between, then a
     // tetrahedron, an octahedron at 4, an icosahedron and a dodecahedron. Flat faces are the furthest of their planes, so no
     // step of it goes too far. (Clear.to_face)
@@ -199,6 +199,8 @@ enum ShaderLibrary {
     // From the world to a node's own space, turned, moved and scaled.
     static float3 placed(float4 p, constant float* w) { return float3(dot(float4(w[0], w[1], w[2], w[3]), p), dot(float4(w[4], w[5], w[6], w[7]), p), dot(float4(w[8], w[9], w[10], w[11]), p)); }
     // Room cleared around the viewer, `v` away along the node's axes. (clearing_safe, clearing_adds)
+    // Further from the viewer than the room and twice its soft edge reach, it changes nothing, so it is only asked for
+    // nearer than that: `f.reach`, squared. A formula's loop is most of a step, but this was up to a tenth of a frame.
     static float cleared(float d, float3 v, constant Frame& f) {
         const float fade = f.clearing.z, inside = -solidEdge(v, f.clearing.x, f.clearing.y);
         const float soft = max(fade - abs(d - inside), 0.0f);
@@ -210,7 +212,7 @@ enum ShaderLibrary {
     #define FORMULA(name, words, cut) \\
         constant float* w = words; const float3 q = placed(float4(p, 1), w); \\
         float e = length(q) - w[13]; if (e < 0.05f * w[13]) { float inner = name(q, w + 15); e = cut ? max(e, inner) : inner; } e *= w[12]; \\
-        if (clearing) e = cleared(e, w[12] * placed(float4(p - f.viewer.xyz, 0), w), f); \\
+        if (clearing && distance_squared(p, f.viewer.xyz) < f.reach) e = cleared(e, w[12] * placed(float4(p - f.viewer.xyz, 0), w), f); \\
         e *= w[14];
     """
 
@@ -477,7 +479,7 @@ enum ShaderLibrary {
         constant float* w = words; Warp m = { placed(float4(p, 1), w), 1.0f, 0.0f, 1e9f, 1e9f }; \\
         float e = length(m.p) - w[13]; \\
         if (e < 0.05f * w[13]) { const float3 from = m.p; (void)from; maps e = max(e, stepFor(__VA_ARGS__, m)); tear = min(tear, m.cut * w[12]); } \\
-        e *= w[12]; if (clearing) e = cleared(e, w[12] * placed(float4(p - f.viewer.xyz, 0), w), f); \\
+        e *= w[12]; if (clearing && distance_squared(p, f.viewer.xyz) < f.reach) e = cleared(e, w[12] * placed(float4(p - f.viewer.xyz, 0), w), f); \\
         e *= w[14];
     // The same for a chain that tears: `rest` are the maps after the tear. The other side is only looked
     // at when the step would cross.
@@ -493,7 +495,7 @@ enum ShaderLibrary {
             } \\
             tear = min(tear, m.cut * w[12]); \\
         } \\
-        e *= w[12]; if (clearing) e = cleared(e, w[12] * placed(float4(p - f.viewer.xyz, 0), w), f); \\
+        e *= w[12]; if (clearing && distance_squared(p, f.viewer.xyz) < f.reach) e = cleared(e, w[12] * placed(float4(p - f.viewer.xyz, 0), w), f); \\
         e *= w[14];
 
     // Multiplies by `k` what lies `rel` from a centre: its factor now, whether the factor still grows
