@@ -816,6 +816,8 @@ enum ShaderLibrary {
     // cut into steps. Steps that all but touch count by their length too, but no more of them for finer pixels. A ray that
     // grazes something and escapes keeps all it counted, or the halo would come loose from the edge. One that lands keeps only
     // what it counted before it first touched anything: the app ends such a ray there, and thin shapes would drown otherwise.
+    // Touching fades in, and so does the last step before a landing, by how much of it the ray needed. Where one more step
+    // begins to be taken it then adds nothing yet. Counted whole, it drew that line on the surface as a band.
     // A block of rays must stop before any of its rays could begin to count.
     // `SHARED`: a block counts along its own middle ray instead, and hands the count down with its depth, so it can go as far
     // as in a scene that counts nothing. The count of a ray then differs by what the gap to that middle ray is worth: a look,
@@ -930,7 +932,7 @@ enum ShaderLibrary {
     #endif
                          uint2 id [[thread_position_in_grid]]) {
     #if PASSING
-        float passing = 0, before = 0; int taken = 0;
+        float passing = 0, before = 0, last = 0, over = 1; int taken = 0;
     #endif
         const Aim look = aim(id, 1, f, edges); const float3 eye = f.eye.xyz, rd = look.rd, light = f.light.xyz; const float pixel = look.pixel;
         int owner; SolvedHit hit = solveAll(eye, rd, a, owner);
@@ -953,10 +955,17 @@ enum ShaderLibrary {
                 const float stop = min(hit.t, f.far); int who = -1;
                 for (int i = 0; i < int(f.steps) && t < stop; ++i) {
                     float tear = 1e9f, e = marchRest(eye + t * rd, f, a, who, tear);
-                    if (e < f.hitSize * pixel * t * f.step) { landed = true; break; }
+                    const float touching = f.hitSize * pixel * t * f.step;
+                    if (e < touching) {
+    #if PASSING
+                        before -= last * (touching - e) / (over + touching - e);
+    #endif
+                        landed = true; break;
+                    }
     #if PASSING
                     const float near = 0.0008f * t, touch = max(near + 0.0005f * f.unit, kPixels * pixel * t), counted = max(kNear - e / f.unit, 0.0f);
-                    passing += counted * min(e / touch, 1.0f); before += e > near ? counted : 0.0f; taken += e > touch;
+                    last = counted * clamp(1.5f * e / max(near, 1e-9f) - 1.0f, 0.0f, 1.0f); over = e - touching;
+                    passing += counted * min(e / touch, 1.0f); before += last; taken += e > touch;
     #endif
                     t += kTears ? min(e, tear + 0.25f * pixel * t + 1e-5f) : e;   // to the tear, and just across (step_to_cut)
                 }
