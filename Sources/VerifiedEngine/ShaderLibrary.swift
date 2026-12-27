@@ -857,7 +857,7 @@ enum ShaderLibrary {
     #if PASSING && SHARED
             // As a single ray counts, for the share of its step that this shorter one is.
     #if SHARED == 2
-            passing += (e - gap) / e;
+            passing += min(e - gap, f.far - t) / e;
     #else
             const float touch = max(0.0008f * t + 0.0005f * f.unit, kPixels * look.pixel / float(pass.block) * t);
             passing += (e - gap) / e * max(kNear - e / f.unit, 0.0f) * min(e / touch, 1.0f);
