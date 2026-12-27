@@ -39,6 +39,7 @@ What was measured while building the engine in `Engine/`, in the order it was fo
 - [Where a marched repeat's frame goes (2026-12-26)](#where-a-marched-repeats-frame-goes-2026-12-26)
 - [Collapsing a chain on the CPU (2026-12-26)](#collapsing-a-chain-on-the-cpu-2026-12-26)
 - [Shade from a grid of distances (2026-12-26)](#shade-from-a-grid-of-distances-2026-12-26)
+- [A scene behind mirrors (2026-12-27)](#a-scene-behind-mirrors-2026-12-27)
 
 ## Entries
 
@@ -854,3 +855,26 @@ Each alone on the app's Menger sponge at 640 x 640, beside the app's own engine.
 - **Tube Fold is Sphere Fold** across an axis, and calls it.
 - **Two steps are a guess in one place,** where the proven one would stop every ray and draw a thin false line: Ring Wrap near its axis, and Mandelbulb Step near its own. Both are the app's rule there.
 - **Not taken:** powers of Mandelbulb Step that are not whole, and a Mandelbox or Mandelbulb Step in a group after other transforms, whose starting point is the group's.
+
+### A scene behind mirrors (2026-12-27)
+
+Mirrors that meet on a line through the viewer's head, so that both eyes see one mirrored place. Milliseconds for both eyes at 2048 x 1984 on the M1 Pro, six mirrors, fastest of 5, with a head that moves a little. *Every step* is the same fold as four transforms: a move, two kaleidoscopes and a move back.
+
+| Scene | None | Every step | Bent rays |
+|---|---|---|---|
+| Dancing Math | 56.4 | 81.8 (+45%) | 62.0 (+10%) |
+| Reap x2 | 63.4 | 102.0 (+61%) | 81.5 (+28%) |
+| Clowning Around | 85.4 | 67.4 (-21%) | 58.0 (-32%) |
+| A Space Ring Odyssey | 9.8 | 14.2 (+44%) | 10.4 (+5%) |
+| Start | 78.6 | 135.4 (+72%) | 88.0 (+12%) |
+| Tuned | 91.9 | 149.7 (+63%) | 105.8 (+15%) |
+| Tunnel | 103.1 | 169.8 (+65%) | 116.4 (+13%) |
+| Mandala | 60.1 | 92.2 (+53%) | 67.1 (+12%) |
+
+- **The picture is another one,** so part of each difference is what the slice shows. In Clowning Around it leaves out the costly middle. With mirrors of no strength, which draw the plain picture, the bending alone costs 6 to 12%, and 25% in Reap x2, whose own steps are cheap.
+- **More mirrors cost a little more:** at half size, 12 cost 15 to 34% where 3 cost 1 to 17%. Clowning Around and A Space Ring Odyssey get cheaper either way.
+- **Without mirrors nothing changes.** The eight scenes take as long as before.
+- **It is the same picture as folding at every step.** In motion, 15 mm and 2 degrees a frame with a tilt, at most 0.05% of hits differ, and the eyes agree as well as without mirrors. Nothing is kept from frame to frame.
+- **Lights are not mirrored,** so the slices are lit from different sides.
+- **The light's map is not made:** its rays are straight, and mirrors that follow a head would have it made again for every frame.
+- **The line need not go through the viewer.** Mirrors may stay in place while the viewer walks off. Room cleared around the viewer is then cleared in every image too. At half size, 0.3 and 1 units off the line, Dancing Math costs 45 to 49% more than without mirrors, and the other scenes between 59% less and 21% more, mostly by what comes into view.

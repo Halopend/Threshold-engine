@@ -25,6 +25,7 @@ Lean 4 proofs of the laws the verified engine relies on. The laws, and what each
 | `Cut.lean` | Copies too large to fit are cut without a seam, and the walk is right for them |
 | `Turn.lean` | Turned levels: free turns, turns that respect the site, and any turn of any child |
 | `Folded.lean` | Solving through folds, and how far folds spread a shape |
+| `Mirrored.lean` | A step past the mirrors a whole scene stands behind |
 | `Routes.lean` | Any route into a chamber gives the same distance |
 | `Curved.lean` | One step through a curved honeycomb, however many mirrors |
 | `Views.lean` | Two eyes, and blocks of uneven pixels |

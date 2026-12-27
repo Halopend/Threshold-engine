@@ -22,6 +22,9 @@ public struct Frame {
     /// The solid the scene is cut to: centre and radius, 0 for none. Then its shape, its soft edge, whether that turns clear, and
     /// whether the room shows.
     var bounds = SIMD4<Float>(), edge = SIMD4<Float>()
+    /// A point on the line where the mirrors meet, and how many there are. Then the two that are walls of the slice that is kept,
+    /// facing into it, the first with how strongly they fold.
+    var mirrorsAt = SIMD4<Float>(), mirrorA = SIMD4<Float>(), mirrorB = SIMD4<Float>()
     /// How many steps an atmosphere that asks for them reads as 1.
     var countedSteps: Float = 100
     /// What a scene's nearness fades by with distance.
@@ -148,11 +151,12 @@ public final class Renderer {
         return Ready(scene: scene, options: options, compiled: compiled, program: try program(compiled), look: try lookPipeline(scene))
     }
 
-    /// What is cut to a solid is marched: a solved shape would need a rule of its own for every kind. So is what an atmosphere
-    /// asks for steps or nearness: a solved ray takes no steps, and would glow nowhere.
+    /// What is cut to a solid or stands behind mirrors is marched: a solved shape would need a rule of its own for every kind. So
+    /// is what an atmosphere asks for steps or nearness: a solved ray takes no steps, and would glow nowhere. The light's map is made
+    /// of straight rays, and mirrors that move with the viewer would have it made again for every frame.
     private static func fitting(_ options: Options, _ scene: Scene) -> Options {
-        guard scene.bounds != nil || scene.readsPassing else { return options }
-        var options = options; options.strategy = .marched; options.isExact = false; return options
+        guard scene.bounds != nil || scene.readsPassing || scene.mirrors != nil else { return options }
+        var options = options; options.strategy = .marched; options.isExact = false; if scene.mirrors != nil { options.sharesShadows = false }; return options
     }
 
     private func program(_ compiled: CompiledScene) throws -> Program {
@@ -238,12 +242,16 @@ public final class Renderer {
             if let surface { if !surface.readsOpenness { shared.corners = 0 }; if !surface.readsShadows { shared.shadows = 0; shared.spot.w = 0 } } }
         if scene.palette == nil, let first = scene.nodes.first { shared.unit = first.placement.scale }
         if let c = scene.clearing { shared.clearing = SIMD4(c.radius, min(max(c.squareness, 0), 6), max(c.fade, 1e-4), min(max(c.strength, 0), 1)); let reach = shared.clearing.x * (shared.clearing.y > 0 ? Float(3).squareRoot() : 1) + 2 * shared.clearing.z; shared.reach = reach * reach }
-        if options.bakesShade, let p = scene.palette, let viewer = views.first?.viewer, shared.corners > 0 || shared.spot.w == 1 { shared.grid = Self.grid(around: viewer, in: SceneCompiler.marchedBounds(scene, strategy: .marched), unit: p.unit) }
+        if options.bakesShade, let p = scene.palette, let viewer = views.first?.viewer, shared.corners > 0 || shared.spot.w == 1 { shared.grid = Self.grid(around: viewer, in: Self.behind(scene.mirrors, SceneCompiler.marchedBounds(scene, strategy: .marched)), unit: p.unit) }
         if let b = scene.bounds { shared.bounds = SIMD4(b.centre, b.radius); shared.edge = SIMD4(b.shape, max(b.fade, 0), b.fadesOut ? 1 : 0, 0) }
+        if let m = scene.mirrors {
+            let (a, b) = m.walls; shared.mirrorsAt = SIMD4(m.centre, Float(max(m.count, 1))); shared.mirrorA = SIMD4(a, min(max(m.strength, 0), 1)); shared.mirrorB = SIMD4(b, 0)
+            shared.marched = Self.behind(m, shared.marched)
+        }
         shared.edge.w = scene.showsRoom ? 1 : 0
         for case .formula(let f) in scene.nodes.map(\.content) { shared.step = min(shared.step, f.step) }
         var frames = views.map { view in
-            var frame = shared; frame.eye = SIMD4(view.eye, 0); frame.viewer = SIMD4(view.viewer, simd_distance(view.eye, view.viewer)); frame.right = SIMD4(view.right, view.span.x); frame.up = SIMD4(view.up, view.span.y); frame.forward = SIMD4(view.forward, 0)
+            var frame = shared; frame.eye = SIMD4(view.eye, 0); frame.viewer = SIMD4(scene.mirrors?.seen(view.viewer) ?? view.viewer, simd_distance(view.eye, view.viewer)); frame.right = SIMD4(view.right, view.span.x); frame.up = SIMD4(view.up, view.span.y); frame.forward = SIMD4(view.forward, 0)
             frame.far = view.far; frame.size = SIMD2(UInt32(view.width), UInt32(view.height)); return frame
         }
         // The light's map is not in it: it changes how fast shadows are found, not where they are.
@@ -333,6 +341,13 @@ public final class Renderer {
         return (0..<3).map { SIMD4(back[0][$0], back[1][$0], back[2][$0], move[$0]) } + [SIMD4(Float(scene.time), 1 / place.scale, 0, 0)]
             + (surface.map { s in rows(s.values) + [SIMD4(s.usesSceneColors ? 1 : 0, scene.palette?.spotSize ?? 0, scene.palette?.sunLevel ?? 1, s.sun == nil ? 0 : 1), SIMD4(s.sun ?? .zero, 0)] } ?? [])
             + scene.atmospheres.flatMap { rows($0.values) }
+    }
+
+    /// A ball that holds all mirror images of what `ball` holds. Reflecting keeps the distance to the line's point. Mirrors that
+    /// fold only in part do not, so nothing is left out for them.
+    private static func behind(_ mirrors: Mirrors?, _ ball: SIMD4<Float>) -> SIMD4<Float> {
+        guard let m = mirrors, ball.w > 0 else { return ball }
+        return SIMD4(m.centre, m.strength < 1 ? 1000 : simd_distance(m.centre, SIMD3(ball.x, ball.y, ball.z)) + ball.w)
     }
 
     /// As far around the viewer as soft shadows look, but no further than the shape goes. It moves by whole cells, so that

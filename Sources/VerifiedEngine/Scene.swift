@@ -253,6 +253,35 @@ public struct Bounds: Sendable {
     }
 }
 
+/// Mirrors that all meet on one line and stand evenly around it. The scene keeps one slice between two of them, and shows its
+/// images everywhere else. Whether there are any is structure, and everything is marched then. The rest are values, so the line
+/// may follow the viewer. Through the viewer, few rays meet more than one or two mirrors. Room cleared around a viewer elsewhere
+/// is cleared in every image too: no two points get further apart, so nothing is left near the viewer. (mirrored_step)
+public struct Mirrors: Sendable {
+    /// A point on the line, and the line's direction.
+    public var centre: SIMD3<Float>, axis: SIMD3<Float>
+    /// Where the slice begins, across the line. It goes on from there towards `axis` × `start`.
+    public var start: SIMD3<Float>
+    /// How many mirrors. The slice is half a turn divided by this.
+    public var count: Int
+    /// 1 folds fully. Less brings each point only part of the way.
+    public var strength: Float
+    public init(centre: SIMD3<Float>, axis: SIMD3<Float>, start: SIMD3<Float>, count: Int, strength: Float = 1) {
+        self.centre = centre; self.axis = axis; self.start = start; self.count = count; self.strength = strength
+    }
+    /// Where the scene behind the mirrors sees `p`. The shader's `mirrored`, for one point.
+    func seen(_ p: SIMD3<Float>) -> SIMD3<Float> {
+        let (a, b) = walls, from = p - centre; var q = from
+        for _ in 0..<max(count, 1) { if simd_dot(q, a) < 0 { q -= 2 * simd_dot(q, a) * a } else if simd_dot(q, b) < 0 { q -= 2 * simd_dot(q, b) * b } else { break } }
+        return p + min(max(strength, 0), 1) * (q - from)
+    }
+    /// The slice's two walls, facing into it.
+    var walls: (SIMD3<Float>, SIMD3<Float>) {
+        let line = simd_normalize(axis), first = simd_normalize(start - simd_dot(start, line) * line), side = simd_cross(line, first), angle = Float.pi / Float(max(count, 1))
+        return (side, sin(angle) * first - cos(angle) * side)
+    }
+}
+
 /// The scene is the union of its nodes.
 public struct Scene: Sendable {
     public var nodes: [Node]
@@ -262,6 +291,7 @@ public struct Scene: Sendable {
     public var ambient: Float
     public var clearing: Clearing?
     public var bounds: Bounds?
+    public var mirrors: Mirrors?
     /// Whether the room behind the scene shows where nothing is hit. Look only.
     public var showsRoom = false
     /// The app's way of colouring. Without one, each node has its own colour under one light.

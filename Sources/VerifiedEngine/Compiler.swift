@@ -104,6 +104,7 @@ public enum SceneCompiler {
         let source = """
         #define PASSING \(scene.readsPassing ? 1 : 0)
         #define SHARED \(shares)
+        #define BEHIND_MIRRORS \(scene.mirrors == nil ? 0 : 1)
         \(ShaderLibrary.common)
         struct Arena { float v[\(count)]; };
         \(isLocked ? "constant float kLocked[] = { \(pack(scene).map { $0.isFinite ? "\($0)f" : "0.0f" }.joined(separator: ", ")) };" : "")
