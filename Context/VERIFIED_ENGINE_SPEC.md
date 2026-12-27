@@ -590,7 +590,7 @@ What lies between the eye and a surface is an **atmosphere**: a `.threshfx` file
 - **They run in the look pass, before the grade.** The app puts its glow after part of the grade, so its glow is a little paler.
 - **Which files, and their order, is structure:** the look compiles again, the shape does not. Values never compile.
 - **`// @graded`** in an atmosphere file puts it after the colours' saturation and contrast, and after every atmosphere that does not ask for it. The glow needs that: added light keeps its tint.
-- **`input.glow` and `input.steps` cost.** Only when a file reads one do rays count how close they pass, and then the shape compiles again too. Each step nearer than 0.04 of the shape's units counts, by its length. A ray that lands leaves out steps that as good as touch something, at the app's own hit distance and not at this engine's finer one, so the glow does not grow with the resolution. A ray that escapes keeps all of it, so a halo stays on the edge it belongs to. A solved shape is not marched, so it has no glow.
+- **`input.glow` and `input.steps` cost.** Only when a file reads one do rays count how close they pass, and then the shape compiles again too. Each step nearer than 0.04 of the shape's units counts, by its length. A ray that lands leaves out steps that as good as touch something, at the app's own hit distance and not at this engine's finer one, so the glow does not grow with the resolution. A ray that escapes keeps all of it, so a halo stays on the edge it belongs to. `input.steps` counts the steps of a ray before it is within 3 pixels of a surface, of 100, since the finer ones after that are this engine's own. A solved shape is not marched, so it has no glow.
 
 ### Eyes and headsets
 

@@ -837,7 +837,7 @@ enum ShaderLibrary {
                     if (e < f.hitSize * pixel * t * f.step) { landed = true; break; }
     #if PASSING
                     const float near = 0.0008f * t, touch = max(near + 0.0005f * f.unit, kPixels * pixel * t), counted = max(kNear - e / f.unit, 0.0f);
-                    passing += counted * min(e / touch, 1.0f); before += e > near ? counted : 0.0f; ++taken;
+                    passing += counted * min(e / touch, 1.0f); before += e > near ? counted : 0.0f; taken += e > touch;
     #endif
                     t += kTears ? min(e, tear + 0.25f * pixel * t + 1e-5f) : e;   // to the tear, and just across (step_to_cut)
                 }

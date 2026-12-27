@@ -837,3 +837,11 @@ Rays at the usual step against rays at a twentieth of it, 1024 x 1024 from the s
 - **The formula has its transforms written into it,** with their stretch and not their bend, and with a kaleidoscope that jumps at each wedge's edge without saying so. The laws for both were here already: `limited_inversion` and `look_across`.
 - **Shorter steps are no cure for a jump.** Neither the grid of distances nor shared rays had a part in it. Sharing only makes the misses blocky.
 - **A surface can stand in the cut itself.** It takes its color from the side it belongs to, and its direction from the cut.
+
+### Why Dancing Math looked different (2026-12-26)
+
+Steps, glow, normals and lights drawn as plain colors in both engines, 640 x 640.
+
+- **The app always adds a glow of its own,** `(0.07, 0.11, 0.2) * glow²`, by the Glow slider's value even while Glow is off. That value is 3.2 in this scene. With it at 0, the light and shadow of the two differ by 15 instead of 40 of 255.
+- **`input.steps` counted this engine's finer last steps too,** which made Iteration Glow about three times what the app shows. Without them the counts are alike: 123 and 134 of 255 on average.
+- **The app's cone marching rubs out the windows and carvings.** At strength 0 its shapes are the same as here.
