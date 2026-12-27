@@ -821,3 +821,19 @@ Against the app at 500 x 500, with its finest hits. Mean difference of 255: *Syn
 | *A Space Ring Odyssey*, *Mandala*, *Syncope* | | | Within 5% |
 
 - **A test on a live value inside a formula's loop is not free,** even when it always says no: a third of the frame here. Ask it once and let the compiler make two loops.
+
+### Clowning Around passed through its own surfaces (2026-12-26)
+
+Rays at the usual step against rays at a twentieth of it, 1024 x 1024 from the scene's own view, without glow. "Past" is more than 2% further than the careful ray.
+
+| | Past | Frame |
+|---|---|---|
+| As it was | 45.9% | 11.1 ms |
+| Every ray alone | 45.7% | 11.9 |
+| Half steps | 31.9% | 16.4 |
+| Its inversion's bend carried | 44.2% | 11.5 |
+| And the edge between two wedges looked across | 0.08% | 15.8 |
+
+- **The formula has its transforms written into it,** with their stretch and not their bend, and with a kaleidoscope that jumps at each wedge's edge without saying so. The laws for both were here already: `limited_inversion` and `look_across`.
+- **Shorter steps are no cure for a jump.** Neither the grid of distances nor shared rays had a part in it. Sharing only makes the misses blocky.
+- **A surface can stand in the cut itself.** It takes its color from the side it belongs to, and its direction from the cut.

@@ -36,6 +36,15 @@ struct SceneFormulaTests {
             let file = scenes.first { $0.name == name }
             #expect(file != nil, "\(name)"); #expect(file?.missing == [], "\(name)")
         }
+        // Rays went through surfaces where its formula jumps from one wedge to the next.
+        guard var file = scenes.first(where: { $0.name == "Clowning Around" }), case .formula(let formula) = file.scene.nodes[0].content else { return }
+        let renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!), side = 200; file.scene.atmospheres = []
+        func depths(step: Float, _ options: Renderer.Options) throws -> [Float] {
+            var careful = formula; careful.step = step; file.scene.nodes[0].content = .formula(careful); try renderer.render(file.scene, camera: file.camera, width: side, height: side, options: options)
+            return UnsafeBufferPointer(start: renderer.records.contents().bindMemory(to: Record.self, capacity: side * side), count: side * side).map { $0.owner == Record.nothing ? .infinity : $0.t }
+        }
+        let truth = try depths(step: 0.05, .init(sharesRays: false, castsShadows: false, steps: 20000)), usual = try depths(step: 1, .init(castsShadows: false))
+        let past = zip(usual, truth).count { $1.isFinite && $0 > 1.02 * $1 }; #expect(past < side * side / 200, "\(past) of \(side * side)")
     }
 
     @Test("A Mandelbox file is the app's recurrence, worked out here in double precision")
