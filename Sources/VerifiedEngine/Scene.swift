@@ -300,6 +300,9 @@ public struct Scene: Sendable {
     public var surface: Surface?
     /// What lies between the eye and the surfaces, from the first applied to the last.
     public var atmospheres: [Atmosphere] = []
+    /// How fast what rays pass close to stops counting with distance, as if through a fog of this density. 0 is not at all.
+    /// An atmosphere that reads nearness cannot tell how far off it was.
+    public var nearnessFade: Float = 0
     var readsPassing: Bool { atmospheres.contains(where: \.readsPassing) }
     var readsSteps: Bool { atmospheres.contains(where: \.readsSteps) }
     /// In seconds. Only colours that pulse read it.

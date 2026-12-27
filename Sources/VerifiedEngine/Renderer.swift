@@ -25,6 +25,10 @@ public struct Frame {
     /// A point on the line where the mirrors meet, and how many there are. Then the two that are walls of the slice that is kept,
     /// facing into it, the first with how strongly they fold.
     var mirrorsAt = SIMD4<Float>(), mirrorA = SIMD4<Float>(), mirrorB = SIMD4<Float>()
+    /// How many steps an atmosphere that asks for them reads as 1.
+    var countedSteps: Float = 100
+    /// What a scene's nearness fades by with distance.
+    var nearnessFade: Float = 0
 }
 
 /// What the geometry pass leaves for the look pass, one per pixel.
@@ -54,8 +58,10 @@ public final class Renderer {
         public var bakesShade = true
         /// Lets blocks of rays go on where an atmosphere counts how close rays pass: a block counts along its middle ray and
         /// hands that down. Much faster in a scene with glow. The glow is then a little different from ray to ray.
-        /// A scene that counts steps is left as it is.
+        /// A scene that counts steps does neither, and is left as it is.
         public var sharesPassing = false
+        /// How many steps an atmosphere that asks for them reads as 1.
+        public var countedSteps = 100
         public init(strategy: Strategy = .solved, isExact: Bool = false, sharesRays: Bool = true, sharesShadows: Bool = true, castsShadows: Bool = true, hitSize: Float = 0.5, steps: Int = 1000, isLocked: Bool = false) {
             self.isLocked = isLocked; self.isExact = isExact
             self.hitSize = hitSize; self.steps = steps; self.castsShadows = castsShadows; self.strategy = strategy; self.sharesRays = sharesRays; self.sharesShadows = sharesShadows
@@ -145,11 +151,12 @@ public final class Renderer {
         return Ready(scene: scene, options: options, compiled: compiled, program: try program(compiled), look: try lookPipeline(scene))
     }
 
-    /// What is cut to a solid or stands behind mirrors is marched: a solved shape would need a rule of its own for every kind. The
-    /// light's map is made of straight rays, and mirrors that move with the viewer would have it made again for every frame.
+    /// What is cut to a solid or stands behind mirrors is marched: a solved shape would need a rule of its own for every kind. So
+    /// is what an atmosphere asks for steps or nearness: a solved ray takes no steps, and would glow nowhere. The light's map is made
+    /// of straight rays, and mirrors that move with the viewer would have it made again for every frame.
     private static func fitting(_ options: Options, _ scene: Scene) -> Options {
-        guard scene.bounds != nil || scene.mirrors != nil else { return options }
-        var options = options; if scene.mirrors != nil { options.sharesShadows = false }; options.strategy = .marched; options.isExact = false; return options
+        guard scene.bounds != nil || scene.readsPassing || scene.mirrors != nil else { return options }
+        var options = options; options.strategy = .marched; options.isExact = false; if scene.mirrors != nil { options.sharesShadows = false }; return options
     }
 
     private func program(_ compiled: CompiledScene) throws -> Program {
@@ -230,7 +237,7 @@ public final class Renderer {
         let sideways = abs(scene.light.y) < 0.9 ? SIMD3<Float>(0, 1, 0) : SIMD3(1, 0, 0), lightRight = simd_normalize(simd_cross(sideways, scene.light))
         shared.lightRight = SIMD4(lightRight, 0); shared.lightUp = SIMD4(simd_cross(scene.light, lightRight), 0)
         shared.marched = SceneCompiler.marchedBounds(scene, strategy: options.strategy, isExact: options.isExact)
-        shared.shadows = options.castsShadows ? 1 : 0; shared.hitSize = options.hitSize; shared.steps = UInt32(options.steps)
+        shared.shadows = options.castsShadows ? 1 : 0; shared.hitSize = options.hitSize; shared.steps = UInt32(options.steps); shared.countedSteps = Float(max(options.countedSteps, 1)); shared.nearnessFade = max(scene.nearnessFade, 0)
         if let p = scene.palette { shared.passes = p.gathers || surface?.readsOrbit == true ? UInt32(max(p.passes, 1)) : 0; shared.corners = p.corners > 0 ? 1 : 0; shared.unit = p.unit; if p.softShadows { shared.shadows = 0; shared.spot = SIMD4(p.spot, options.castsShadows ? 1 : 2) }
             if let surface { if !surface.readsOpenness { shared.corners = 0 }; if !surface.readsShadows { shared.shadows = 0; shared.spot.w = 0 } } }
         if scene.palette == nil, let first = scene.nodes.first { shared.unit = first.placement.scale }
