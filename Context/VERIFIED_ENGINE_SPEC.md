@@ -457,6 +457,18 @@ A solid behind a chain of mirrors, moves and scales needs no marching. Between t
 | How far folds spread a shape | What a mirror at height `c` folds into a ball of radius `R` lies within `R + 2·abs(c)` | `fold_container` |
 | | What a similarity brings there lies within `(R + abs(b)) / s` | `similarity_container` |
 
+### A whole scene behind mirrors
+
+`Scene.mirrors` are mirrors that meet on one line, such as one through the viewer's head. Each ray is reflected where it meets one, and marched as usual in between, so the scene costs little more than without them. [Folding at every step adds two to nine times as much](VERIFIED_ENGINE_FINDINGS.md#a-scene-behind-mirrors-2026-12-27).
+
+| Law | Statement | Lean |
+|---|---|---|
+| One straight piece, up to the next mirror | As through any chain of folds | `folded_piece`, `side_kept` |
+| Few pieces | A ray meets each mirror at most once | `crossings_le` |
+| **A step may pass mirrors** | The distance at the folded point clears the ray in front of the mirrors, however many it passes | `mirrored_step` |
+| Mirrors that fold in part | Part of a map that brings no two points further apart does not either | `partWay_dist_le` |
+| Where all images are | Mirrors through one point keep the distance to it | `mirrored_ball` |
+
 ### Two eyes and uneven pixels
 
 A headset's pixels grow away from where the wearer looks, and its two eyes see one shape from a little apart. Only the first law is used.
@@ -571,6 +583,7 @@ While nothing that geometry depends on changes, steps 2 to 5 are skipped and the
 | Another polytope for a level of a marched repeat | Yes |
 | The first turn or tilt of a level that had none, or its return to none | Yes. Turning it further does not |
 | A scale, turn or move in a chain becoming none, or no longer none | Yes: the collapsed chain has other steps |
+| Putting the scene behind mirrors, or taking them away | Yes. Moving, turning and counting them does not |
 | Another solid for a mirror transform | Only if it folds in another number of rounds |
 | Any value the shape depends on, in a **locked** scene | Yes. Locking compiles those in, for a finished scene. Colours stay free |
 

@@ -5,7 +5,7 @@ enum ShaderLibrary {
     static let common = """
     #include <metal_stdlib>
     using namespace metal;
-    struct Frame { float4 eye, viewer, right, up, forward, light, lightRight, lightUp, marched, clearing; float reach, far; uint2 size; uint lightCells; float step; uint shadows; float hitSize; uint steps, passes; float corners, unit; float4 spot, grid, bounds, edge; };
+    struct Frame { float4 eye, viewer, right, up, forward, light, lightRight, lightUp, marched, clearing; float reach, far; uint2 size; uint lightCells; float step; uint shadows; float hitSize; uint steps, passes; float corners, unit; float4 spot, grid, bounds, edge, mirrorsAt, mirrorA, mirrorB; };
     // How far `p` is outside a solid of this radius around the middle: a ball at 0, a cube at 1 and what lies between, then a
     // tetrahedron, an octahedron at 4, an icosahedron and a dodecahedron. Flat faces are the furthest of their planes, so no
     // step of it goes too far. (Clear.to_face)
@@ -18,6 +18,16 @@ enum ShaderLibrary {
         const float3 s = q.yzx, l = q.zxy;
         const float3 faces = shape < 5.5f ? 0.35682209f * s + 0.93417236f * l : 0.52573111f * (1.61803399f * q + s);
         const float most = max(faces.x, max(faces.y, faces.z)); return (shape < 5.5f ? max(most, third * (q.x + q.y + q.z)) : most) - 0.85065081f * radius;
+    }
+    // A point as the scene behind the mirrors sees it. They all meet on one line, and two of them, `mirrorA` and `mirrorB`, are the
+    // walls of the slice that is kept. Every reflection leaves the point behind fewer mirrors. (foldAll_iterate_chamber)
+    static float3 mirrored(float3 p, constant Frame& f) {
+        const float3 from = p - f.mirrorsAt.xyz; float3 q = from;
+        for (int i = int(f.mirrorsAt.w); i > 0; --i) {
+            const float a = dot(q, f.mirrorA.xyz), b = dot(q, f.mirrorB.xyz);
+            if (a < 0) q -= 2.0f * a * f.mirrorA.xyz; else if (b < 0) q -= 2.0f * b * f.mirrorB.xyz; else break;
+        }
+        return p + f.mirrorA.w * (q - from);
     }
     struct Record { float t; uint normal, owner; float light; };   // owner: the node, and from bit 24 its level.   // the hit record: all the look pass knows
     struct Paint { half4 orbit; half2 shade, unused; };   // what a palette colours by
@@ -810,6 +820,33 @@ enum ShaderLibrary {
     """
 
     static let geometryPasses = """
+    // Behind mirrors a ray is straight up to the next one it meets. It is reflected there, not at every step, and crosses each
+    // mirror at most once. (folded_piece, side_kept, crossings_le) A step may pass mirrors: none of them brings two points
+    // further apart. (mirrored_step)
+    #if BEHIND_MIRRORS
+    struct Piece { float3 at, way; float end; };
+    static float3 along(thread Piece& m, float3 o, float3 d, float t, constant Frame& f) {
+        if (t >= m.end) {
+            const float3 from = o - f.mirrorsAt.xyz, a = f.mirrorA.xyz, b = f.mirrorB.xyz; float3 p = from, w = d;
+            for (int i = int(f.mirrorsAt.w); i > 0; --i) {
+                const float2 side = float2(dot(p, a) + t * dot(w, a), dot(p, b) + t * dot(w, b));
+                if (side.x >= 0 && side.y >= 0) break;
+                const float3 n = side.x < 0 ? a : b; p -= 2.0f * dot(p, n) * n; w -= 2.0f * dot(w, n) * n;
+            }
+            const float2 at = float2(dot(p, a), dot(p, b)), way = float2(dot(w, a), dot(w, b));
+            m.end = min(way.x < 0 ? -at.x / way.x : 1e9f, way.y < 0 ? -at.y / way.y : 1e9f);
+            m.at = o + f.mirrorA.w * (p - from); m.way = d + f.mirrorA.w * (w - d);
+        }
+        return m.at + t * m.way;
+    }
+    #define ALONG(M, O, D, T) along(M, O, D, T, f)
+    #define PIECE(M) Piece M; M.end = -1.0f;
+    #define SEEN(P) mirrored(P, f)
+    #else
+    #define ALONG(M, O, D, T) ((O) + (T) * (D))
+    #define PIECE(M)
+    #define SEEN(P) (P)
+    #endif
     struct Pass { uint block, parent; };
     // For an atmosphere that asks how close a ray passed to surfaces: each step nearer than this, in the shape's own size,
     // counts for as much as it is nearer. A step is as long as the shape is near, so this adds up the way itself, however it was
@@ -850,8 +887,9 @@ enum ShaderLibrary {
     #endif
         }
         const Aim look = aim(id, pass.block, f, edges); const float3 rd = look.rd; const float spread = look.spread;
+        PIECE(piece)
         for (int i = 0; i < 300 && t < f.far; ++i) {
-            float e = marchBlocks(f.eye.xyz + t * rd, f, a, kClears), gap = spread * t;
+            float e = marchBlocks(ALONG(piece, f.eye.xyz, rd, t), f, a, kClears), gap = spread * t;
             if (e < NEARNESS(3.0f * gap, gap)) break;
     #if PASSING && SHARED
             // As a single ray counts, for the share of its step that this shorter one is.
@@ -897,8 +935,8 @@ enum ShaderLibrary {
     }
     static float3 slope(float3 p, float e, constant Frame& f, constant Arena& a) {
         int o; float tear; const float2 k = float2(1, -1);
-        float3 g = k.xyy * marchAll(p + k.xyy * e, f, a, o, tear) + k.yyx * marchAll(p + k.yyx * e, f, a, o, tear)
-                 + k.yxy * marchAll(p + k.yxy * e, f, a, o, tear) + k.xxx * marchAll(p + k.xxx * e, f, a, o, tear);
+        float3 g = k.xyy * marchAll(SEEN(p + k.xyy * e), f, a, o, tear) + k.yyx * marchAll(SEEN(p + k.yyx * e), f, a, o, tear)
+                 + k.yxy * marchAll(SEEN(p + k.yxy * e), f, a, o, tear) + k.xxx * marchAll(SEEN(p + k.xxx * e), f, a, o, tear);
         // The wall of the cleared room, cut through solid shape, is where the soft edge only just reaches zero: the distance
         // hardly changes there, so what slope it has is noise. What is missing of it comes from the wall, which faces the viewer.
         if (kClears && f.clearing.w > 0.001f) {
@@ -952,9 +990,9 @@ enum ShaderLibrary {
             // A solved hit caps the march. (Clear.union) This loop stays written out here: as a function shared with
             // `nearby` it made every marched shape a third to a half slower.
             if (kMarches && !landed) {
-                const float stop = min(hit.t, f.far); int who = -1;
+                const float stop = min(hit.t, f.far); int who = -1; PIECE(piece)
                 for (int i = 0; i < int(f.steps) && t < stop; ++i) {
-                    float tear = 1e9f, e = marchRest(eye + t * rd, f, a, who, tear);
+                    float tear = 1e9f, e = marchRest(ALONG(piece, eye, rd, t), f, a, who, tear);
                     const float touching = f.hitSize * pixel * t * f.step;
                     if (e < touching) {
     #if PASSING
@@ -982,8 +1020,8 @@ enum ShaderLibrary {
                 else if (kFolds || kMarches) {
                     // Shapes behind folds too: a shadow ray only asks whether, not where, and marching answers that sooner.
                     const float stop = shadowLength(p, f, cleared);
-                    float t = lift; int who;
-                    for (int i = 0; i < 160 && t < stop; ++i) { float tear = 1e9f, e = marchAll(p + t * light, f, a, who, tear); if (e < 0.25f * lift * f.step) { r.light = 0; break; } t += kTears ? min(e, tear + 0.25f * lift) : e; }
+                    float t = lift; int who; PIECE(way)
+                    for (int i = 0; i < 160 && t < stop; ++i) { float tear = 1e9f, e = marchAll(ALONG(way, p, light, t), f, a, who, tear); if (e < 0.25f * lift * f.step) { r.light = 0; break; } t += kTears ? min(e, tear + 0.25f * lift) : e; }
                 }
             }
         }
@@ -999,7 +1037,7 @@ enum ShaderLibrary {
     static func orbits(_ cases: String, _ solved: String) -> String { """
     // The distance to everything, solved shapes too.
     static float anyDistance(float3 p, constant Frame& f, constant Arena& a) {
-        int level = 0, who; float tear; float best = marchAll(p, f, a, who, tear); (void)level;
+        int level = 0, who; float tear; float best = marchAll(SEEN(p), f, a, who, tear); (void)level;
     \(solved)    return best;
     }
     // The distance on a coarse grid, made once a frame for all eyes, in shares of the grid's half width. Good enough for
@@ -1022,7 +1060,7 @@ enum ShaderLibrary {
                        device Paint* out [[buffer(7)]], constant uint* levels [[buffer(8)]], texture3d<float> grid [[texture(0)]], uint2 id [[thread_position_in_grid]]) {
         const uint i = id.y * f.size.x + id.x; const Record r = records[i]; if (r.owner == kNothing) return;
         const Aim look = aim(id, 1, f, edges); const float3 p = f.eye.xyz + r.t * look.rd, n = unpackNormal(r.normal); const uint node = r.owner & 0xffffff;
-        float3 o = float3(1, 0.5f, 0.5f); if (f.passes > 0) o = orbitAt(p, node, int(f.passes), f, a);
+        float3 o = float3(1, 0.5f, 0.5f); if (f.passes > 0) o = orbitAt(SEEN(p), node, int(f.passes), f, a);
         // Each level of a repeat has an even share of the gradient, and is coloured by its middle.
         if (levels[node] > 0) o.y = (float(r.owner >> 24) + 0.5f) / float(levels[node]);
         float open = 1;
@@ -1129,7 +1167,7 @@ enum ShaderLibrary {
     }
     // How much of a hit is left near the edge of the solid the scene is cut to.
     static float kept(Record r, float3 rd, constant Frame& f) {
-        return f.edge.y > 0 && r.owner != kNothing ? 1.0f - smoothstep(-f.edge.y, 0.0f, solidEdge(f.eye.xyz + r.t * rd - f.bounds.xyz, f.bounds.w, f.edge.x)) : 1.0f;
+        return f.edge.y > 0 && r.owner != kNothing ? 1.0f - smoothstep(-f.edge.y, 0.0f, solidEdge(mirrored(f.eye.xyz + r.t * rd, f) - f.bounds.xyz, f.bounds.w, f.edge.x)) : 1.0f;
     }
     kernel void look(constant Frame& f [[buffer(0)]], constant Look& look [[buffer(1)]], constant float4* colors [[buffer(2)]],
                      device const Record* in [[buffer(3)]], device uchar4* out [[buffer(4)]], constant float* edges [[buffer(6)]],

@@ -550,6 +550,42 @@ struct EngineTests {
         #expect(least > 0.95, "\(least)")
     }
 
+    /// A ball that fits in the slice has an image in each of the others, and nothing else is there to see. Listed, they need none
+    /// of the engine's math. The eye stands beside the line where the mirrors meet, as a headset's eyes do.
+    @Test("Behind mirrors every ray finds the nearest image, with its slope and its shadow", arguments: [3, 6, 12])
+    func mirrors(count: Int) throws {
+        let forward = simd_normalize(-camera.eye), right = simd_normalize(simd_cross(forward, SIMD3(0, 1, 0))), up = simd_cross(right, forward), centre = camera.eye + 0.032 * right + 0.01 * up
+        let start = simd_quatf(angle: 0.3, axis: forward).act(right), side = simd_cross(forward, start), angle = Float.pi / Float(count), radius: Float = 0.7 * 1.2 * sin(angle / 2)
+        func place(_ a: Float) -> SIMD3<Float> { centre + 4 * forward + 1.2 * (cos(a) * start + sin(a) * side) }
+        var scene = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)), placement: Placement(position: place(0.45 * angle), scale: radius))], light: right + 0.2 * up - 0.1 * forward)
+        scene.mirrors = Mirrors(centre: centre, axis: 2 * forward, start: start + 0.5 * forward, count: count)
+        let images = (0..<count).flatMap { k in [Float(0.45), -0.45].map { SIMD3<Double>(place((2 * Float(k) + $0) * angle)) } }
+        func first(_ o: SIMD3<Double>, _ d: SIMD3<Double>) -> (t: Double, image: Int)? {
+            images.indices.compactMap { k -> (Double, Int)? in
+                let v = o - images[k], b = simd_dot(v, d), r = Double(radius), q = b * b - simd_length_squared(v) + r * r; let t = -b - max(q, 0).squareRoot(); return q > 0 && t > 0 ? (t, k) : nil
+            }.min { $0.0 < $1.0 }
+        }
+        let mine = try draw(scene), eye = SIMD3<Double>(camera.eye); var seen = Set<Int>(), wrong = 0, bent = 0, unlit = 0, hits = 0
+        for i in mine.indices {
+            let d = ray(i % size.0, i / size.0), truth = first(eye, d)
+            // A ray that grazes an edge may stop there or slip past.
+            if images.contains(where: { let v = $0 - eye; return abs(simd_length(v - simd_dot(v, d) * d) - Double(radius)) < 0.006 * simd_length(v) }) { continue }
+            guard let truth else { if mine[i].owner == 0 { wrong += 1 }; continue }
+            hits += 1; seen.insert(truth.image)
+            guard mine[i].owner == 0, abs(Double(mine[i].t) - truth.t) < 0.03 else { wrong += 1; continue }
+            let p = eye + truth.t * d, n = simd_normalize(p - images[truth.image]), light = SIMD3<Double>(scene.light)
+            if simd_dot(n, -d) > 0.3, simd_dot(SIMD3<Double>(unpacked(mine[i].normal)), n) < 0.97 { bent += 1 }
+            if simd_dot(n, light) > 0.1, (mine[i].light > 0) != (first(p + 0.02 * n, light) == nil) { unlit += 1 }
+        }
+        #expect(seen.count == 2 * count && hits > 300, "\(seen.count) images, \(hits) hits")
+        #expect(wrong == 0 && bent == 0 && Double(unlit) < 0.02 * Double(hits), "\(wrong), \(bent), \(unlit) of \(hits)")
+        // They follow a head without a compile, and at no strength they are not there.
+        let compiles = renderer.geometryCompiles; scene.mirrors!.centre += 0.1 * up; scene.mirrors!.count = 5; scene.mirrors!.strength = 0
+        let none = try draw(scene); #expect(renderer.geometryCompiles == compiles)
+        scene.mirrors = nil; let plain = try draw(scene, .init(strategy: .marched, sharesShadows: false))
+        #expect(zip(none, plain).filter { $0.owner != $1.owner || abs($0.t - $1.t) > 0.001 }.count < 10)
+    }
+
     static let surfaces: [SurfaceFile] = ((try? FileManager.default.contentsOfDirectory(at: app.appending(path: "Threshold/Examples/Formulas/Surface"), includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "threshfx" }.map { try! SurfaceFile(contentsOf: $0) }
 
     @Test("A surface file sees the point in the shape's own space, its colour is the app's, and all of the app's compile", .enabled(if: hasApp))

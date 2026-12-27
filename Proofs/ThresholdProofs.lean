@@ -24,3 +24,4 @@ import ThresholdProofs.Views
 import ThresholdProofs.Routes
 import ThresholdProofs.Curved
 import ThresholdProofs.Live
+import ThresholdProofs.Mirrored
