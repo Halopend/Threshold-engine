@@ -244,7 +244,7 @@ public final class Renderer {
         shared.edge.w = scene.showsRoom ? 1 : 0
         for case .formula(let f) in scene.nodes.map(\.content) { shared.step = min(shared.step, f.step) }
         var frames = views.map { view in
-            var frame = shared; frame.eye = SIMD4(view.eye, 0); frame.viewer = SIMD4(view.viewer, simd_distance(view.eye, view.viewer)); frame.right = SIMD4(view.right, view.span.x); frame.up = SIMD4(view.up, view.span.y); frame.forward = SIMD4(view.forward, 0)
+            var frame = shared; frame.eye = SIMD4(view.eye, 0); frame.viewer = SIMD4(scene.mirrors?.seen(view.viewer) ?? view.viewer, simd_distance(view.eye, view.viewer)); frame.right = SIMD4(view.right, view.span.x); frame.up = SIMD4(view.up, view.span.y); frame.forward = SIMD4(view.forward, 0)
             frame.far = view.far; frame.size = SIMD2(UInt32(view.width), UInt32(view.height)); return frame
         }
         // The light's map is not in it: it changes how fast shadows are found, not where they are.

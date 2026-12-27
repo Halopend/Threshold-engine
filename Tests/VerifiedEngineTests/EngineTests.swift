@@ -586,6 +586,27 @@ struct EngineTests {
         #expect(zip(none, plain).filter { $0.owner != $1.owner || abs($0.t - $1.t) > 0.001 }.count < 10)
     }
 
+    /// The eye far from the line, in another slice than the one that is kept, deep in a solid ball: it sees only the cleared room.
+    @Test("Room is cleared around a viewer who stepped away from the mirrors' line, and its wall still faces them")
+    func mirroredClearing() throws {
+        let ball = Formula(function: "ball", source: "static float ball(float3 p, constant float* v) { return length(p) - 9.0f; }", values: [], container: 10)
+        var scene = Scene(nodes: [Node(.formula(ball), placement: Placement(scale: 4))], clearing: Clearing(radius: 1, fade: 0.05))
+        scene.mirrors = Mirrors(centre: camera.eye + SIMD3(1.3, 0.4, 0), axis: SIMD3(0.2, 0.1, -1), start: SIMD3(1, 0, 0), count: 6)
+        let all = try draw(scene, .init(hitSize: 0.2)); #expect(all.allSatisfy { $0.owner == 0 && $0.t > 0.94 })
+        // The rooms of all images, listed: each wall is a room's edge and looks at the middle of its own room.
+        let m = scene.mirrors!, line = simd_normalize(m.axis), first = simd_normalize(m.start - simd_dot(m.start, line) * line), side = simd_cross(line, first), v = camera.eye - m.centre
+        let far = simd_length(v - simd_dot(v, line) * line), at = atan2(simd_dot(v, side), simd_dot(v, first))
+        let rooms = (0..<6).flatMap { k in [at, -at].map { a -> SIMD3<Double> in let b = a + Float(k) * .pi / 3; return SIMD3<Double>(m.centre + simd_dot(v, line) * line + far * (cos(b) * first + sin(b) * side)) } }
+        #expect(rooms.contains { simd_distance($0, SIMD3<Double>(camera.eye)) < 1e-4 })
+        var off = 0, turned = 0
+        for i in all.indices {
+            let p = SIMD3<Double>(camera.eye) + Double(all[i].t) * ray(i % size.0, i / size.0), room = rooms.min { simd_distance($0, p) < simd_distance($1, p) }!
+            if abs(simd_distance(room, p) - 1) > 0.06 { off += 1 }
+            if simd_dot(SIMD3<Double>(unpacked(all[i].normal)), simd_normalize(room - p)) < 0.95 { turned += 1 }
+        }
+        #expect(off == 0 && Double(turned) < 0.03 * Double(all.count), "\(off), \(turned) of \(all.count)")
+    }
+
     static let surfaces: [SurfaceFile] = ((try? FileManager.default.contentsOfDirectory(at: app.appending(path: "Threshold/Examples/Formulas/Surface"), includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "threshfx" }.map { try! SurfaceFile(contentsOf: $0) }
 
     @Test("A surface file sees the point in the shape's own space, its colour is the app's, and all of the app's compile", .enabled(if: hasApp))

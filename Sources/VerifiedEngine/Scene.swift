@@ -255,7 +255,8 @@ public struct Bounds: Sendable {
 
 /// Mirrors that all meet on one line and stand evenly around it. The scene keeps one slice between two of them, and shows its
 /// images everywhere else. Whether there are any is structure, and everything is marched then. The rest are values, so the line
-/// may follow the viewer. Through the viewer, few rays meet more than one or two mirrors.
+/// may follow the viewer. Through the viewer, few rays meet more than one or two mirrors. Room cleared around a viewer elsewhere
+/// is cleared in every image too: no two points get further apart, so nothing is left near the viewer. (mirrored_step)
 public struct Mirrors: Sendable {
     /// A point on the line, and the line's direction.
     public var centre: SIMD3<Float>, axis: SIMD3<Float>
@@ -267,6 +268,12 @@ public struct Mirrors: Sendable {
     public var strength: Float
     public init(centre: SIMD3<Float>, axis: SIMD3<Float>, start: SIMD3<Float>, count: Int, strength: Float = 1) {
         self.centre = centre; self.axis = axis; self.start = start; self.count = count; self.strength = strength
+    }
+    /// Where the scene behind the mirrors sees `p`. The shader's `mirrored`, for one point.
+    func seen(_ p: SIMD3<Float>) -> SIMD3<Float> {
+        let (a, b) = walls, from = p - centre; var q = from
+        for _ in 0..<max(count, 1) { if simd_dot(q, a) < 0 { q -= 2 * simd_dot(q, a) * a } else if simd_dot(q, b) < 0 { q -= 2 * simd_dot(q, b) * b } else { break } }
+        return p + min(max(strength, 0), 1) * (q - from)
     }
     /// The slice's two walls, facing into it.
     var walls: (SIMD3<Float>, SIMD3<Float>) {

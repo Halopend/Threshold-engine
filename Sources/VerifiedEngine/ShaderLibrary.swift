@@ -940,9 +940,9 @@ enum ShaderLibrary {
         // The wall of the cleared room, cut through solid shape, is where the soft edge only just reaches zero: the distance
         // hardly changes there, so what slope it has is noise. What is missing of it comes from the wall, which faces the viewer.
         if (kClears && f.clearing.w > 0.001f) {
-            const float3 v = p - f.viewer.xyz; const float fade = f.clearing.z, r = f.clearing.x, shape = f.clearing.y, wall = solidEdge(v, r, shape);
+            const float3 v = SEEN(p) - f.viewer.xyz; const float fade = f.clearing.z, r = f.clearing.x, shape = f.clearing.y, wall = solidEdge(v, r, shape);
             const float on = saturate((fade - wall) / max(0.2f * fade, 4.0f * e)); g /= 4.0f * e * f.step;
-            if (on > 0) g -= on * (1.0f - saturate(length(g))) * normalize(float3(solidEdge(v + float3(e, 0, 0), r, shape), solidEdge(v + float3(0, e, 0), r, shape), solidEdge(v + float3(0, 0, e), r, shape)) - wall + 1e-12f);
+            if (on > 0) g -= on * (1.0f - saturate(length(g))) * normalize(float3(solidEdge(SEEN(p + float3(e, 0, 0)) - f.viewer.xyz, r, shape), solidEdge(SEEN(p + float3(0, e, 0)) - f.viewer.xyz, r, shape), solidEdge(SEEN(p + float3(0, 0, e)) - f.viewer.xyz, r, shape)) - wall + 1e-12f);
         }
         return normalize(g);
     }
