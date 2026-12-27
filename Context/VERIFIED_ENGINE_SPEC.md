@@ -242,6 +242,10 @@ An operation states one thing: how much it grows a ball. The rest follows.
 | Bend | `√(1 + (1 + k·abs(a))²)` | `bend_dist_le` |
 | Inversion | `R² / (r·(r − ρ))`, for a ball that does not reach the centre | `inversion_dist_le` |
 | Vortex | `1 + 1.5·abs(turn)/R ·` the smaller of the distance from the axis and `R` | `vortex_dist_le` |
+| Moved in or out | `1 + L` for a move that changes at most `L` per unit of radius and is nothing in the middle | `radial_shift_le` |
+| Never both | Two bumps that are never both there change no faster than one of them. So Compression Shells stretches by `1 + amount` | `apart_le` |
+| Pinch and Bulge | `1 + abs(amount)` | `pinch_dist_le` |
+| Turn through the fourth dimension | Is an inversion, then a mirror, so it needs no code of its own | `turn4_eq` |
 
 ### Tears
 
@@ -263,9 +267,14 @@ A tear is where a repeat jumps to its next copy, or an iteration stops.
 | Bend of a radial fold | `S' = S·factor`, `C' = C + S / r` | `radial_growth_le`, `carried_radial` |
 | Partial strength | A radial fold mixed with leaving space alone is a radial fold, so it needs no rule of its own | `IsRadialFold.partial` |
 | The shader's inversion | With its factor held between two limits, at any strength, is a radial fold. It is defined at the centre too | `limitedInversion_isRadial` |
+| Sphere Projection | Drawing points part of the way towards a ball is a radial fold | `projection_isRadial` |
 | Tear after a chain | A step of `g / (S + C·g)` does not reach a tear at distance `g` | `carried_to_cut` |
 | Bend and feedback | Adding the starting point adds the starting `S` and keeps `C` | `carried_feedback` |
 | Free reach | Outside a fold, a step that does not reach it needs no bend | `radial_free` |
+| Falloff | What moves only inside a ball is, from outside it, a radial fold of factor 1 | `falloff_carried` |
+| Power, carried | Stretch `n·kⁿ⁻¹` and bend `n / k`, for `k` at least the point's size | `power_carried` |
+| Square, carried | Stretch `k` and bend `1 / k`, for `k` at least twice the point's size | `square_carried` |
+| Ring, carried | Unrolled at radius `r`: the larger of 1 and `R / (σ·r)`, and bend `1 / r` | `ring_carried` |
 
 ### How many iterations a step needs
 
@@ -568,12 +577,32 @@ While nothing that geometry depends on changes, steps 2 to 5 are skipped and the
 ### Colour and shadow
 
 - **A scene without a palette** has one colour for each node, or for each level of a repeat, which can pulse. Shadows are hard, and found by a ray to the light.
-- **A scene from the app** has a palette and is coloured the app's way: gradient, sun and spotlight, soft shadows, dark corners, fog, bloom, moving hues and grade. Settings that an older file leaves out take the app's defaults.
+- **A scene from the app** has a palette and is coloured the app's way: gradient, sun and spotlight, soft shadows, dark corners, bloom, moving hues and grade. Settings that an older file leaves out take the app's defaults.
 - **The app's soft shadow is a look, not a law:** three distances for each light.
+
+### Surfaces
+
+A **surface effect** is a `.threshfx` file that says what a surface looks like where a ray lands: `float3 Surface_X(SurfaceInput, FormulaParams)`, as in the app. `Scene.surface` takes the place of the palette's own shading and may use the palette's colours. There is one or none.
+
+- **Everything it is told is in the first shape's own space,** also when the shape is turned or resized. The normal has a length of 1.
+- **Shadows cost only the files that ask for them,** with `// @shadows`. No file pays for dark corners, which it cannot ask for.
+- **`orbitPoint` is refused:** where the formula's loop ended is not kept for each pixel. `trap` is.
+- Another file compiles the look, never the shape.
+
+### Atmospheres
+
+What lies between the eye and a surface is an **atmosphere**: a `.threshfx` file with one function, which takes the colour so far and gives the next. A surface effect says what a surface looks like where a ray lands. An atmosphere says what happens on the way.
+
+- **Any number, in order.** `Scene.atmospheres` is a list, and the same file may be in it twice. Fog and glow are files like any other, with no setting of their own in the engine.
+- **The same contract as in the app:** `float3 Atmosphere_X(AtmosphereInput, FormulaParams)`. It has no `fogColor` or `fogIntensity`: no atmosphere knows of another, and a file that asks for them does not compile.
+- **They run in the look pass, before the grade.** The app puts its glow after part of the grade, so its glow is a little paler.
+- **Which files, and their order, is structure:** the look compiles again, the shape does not. Values never compile.
+- **`// @graded`** in an atmosphere file puts it after the colours' saturation and contrast, and after every atmosphere that does not ask for it. The glow needs that: added light keeps its tint.
+- **`input.glow` and `input.steps` cost.** Only when a file reads one do rays count how close they pass, and then the shape compiles again too. Each step nearer than 0.04 of the shape's units counts, by its length. A ray that lands leaves out steps that as good as touch something, at the app's own hit distance and not at this engine's finer one, so the glow does not grow with the resolution. A ray that escapes keeps all of it, so a halo stays on the edge it belongs to. `input.steps` counts the steps of a ray before it is within 3 pixels of a surface, of 100, since the finer ones after that are this engine's own. A solved shape is not marched, so it has no glow.
 
 ### Eyes and headsets
 
-An `EyeView` is an eye and the directions of the edges of its columns and rows of pixels. A flat camera spaces them evenly, and a headset's come from its own rate map, so the engine draws exactly the pixels the display stores. `Standing` says how a room stands in a scene, and how hands move it.
+An `EyeView` is an eye and the directions of the edges of its columns and rows of pixels. A flat camera spaces them evenly, and a headset's come from its own rate map, so the engine draws exactly the pixels the display stores. `Standing` says how a room stands in a scene, and how hands move it. `pixel` makes a smaller picture for someone else to enlarge: each drawn pixel covers that many of the display's, along the same rate map.
 
 ### Limits the proofs do not cover
 
@@ -587,7 +616,7 @@ Each loop has a cap: 512 turns for a cube repeat's walk, 400 pieces through fold
 2. **Combining.** Only union. Intersect and Subtract have laws and no code, and nodes cannot be nested.
 3. **Transforms.** Twist, Bend, Ripple, Vortex, Möbius with an unlimited inversion, Shells with an offset, Ring Wrap and Helical Repeat are not there.
 4. **The app's scenes.** 43 of the 68 bundled scenes opened whole when last counted, before plain solids could be read. The largest group left out is the Mandelbox, 18 scenes.
-5. **The look.** No glow, vignette, neon schemes or surface effects, and lights do not follow music.
+5. **The look.** No vignette or neon schemes, and lights do not follow music.
 6. **Foveation.** `EyeView.foveated` casts fewer rays away from the gaze, on top of the display's own spacing. The app's Peripheral Detail also thinned its rays there, and was removed because shapes changed at the edge of vision. Expect the same here, until it is filtered or taken out.
 7. **Viewer code in the engine.** `FrameMeter`, which counts frames a second, is only used by the viewers and belongs with them.
 

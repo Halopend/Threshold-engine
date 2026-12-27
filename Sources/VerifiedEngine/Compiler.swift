@@ -13,6 +13,10 @@ public struct CompiledScene: Sendable {
     public let marchesNearby: Bool
     /// Whether a palette asks for more about each hit than the record holds.
     public let gathers: Bool
+    /// Whether an atmosphere asks how close rays passed to surfaces.
+    public let countsPassing: Bool
+    /// How many numbers a block of rays hands down: its depth, and the count when that is shared.
+    public let blockWords: Int
 }
 
 /// How nodes with an equation are drawn. `marched` exists to compare against.
@@ -20,10 +24,11 @@ public enum Strategy: Sendable { case solved, marched }
 
 public enum SceneCompiler {
     /// - Parameter isLocked: compile the values in as well. Faster to draw, but any change of a value compiles.
+    /// - Parameter sharesPassing: blocks of rays count how close they pass as well, for a scene whose atmospheres ask that and not for steps.
     /// - Parameter isExact: solve every repeat that can be, for exact edges. Marching is two to four times faster for repeats on
     ///   polytopes, but for cubes on the corners of cubes, and for solid repeats behind mirrors and similarities.
-    public static func compile(_ scene: Scene, strategy: Strategy = .solved, isExact: Bool = false, isLocked: Bool = false) -> CompiledScene {
-        let numbers = isLocked ? "kLocked" : "a.v"
+    public static func compile(_ scene: Scene, strategy: Strategy = .solved, isExact: Bool = false, isLocked: Bool = false, sharesPassing: Bool = false) -> CompiledScene {
+        let numbers = isLocked ? "kLocked" : "a.v", shares = sharesPassing && scene.readsPassing && !scene.readsSteps
         var layout: [NodeID: Range<Int>] = [:], next = 0
         var functions: [String: String] = [:], preludes: [String] = [], solve = "", occlude = "", march = "", blocks = "", rest = "", bent = "", bentHits = "", hasMarched = false, tears = false, orbits = "", alongside = ""
         for (index, node) in scene.nodes.enumerated() {
@@ -38,8 +43,8 @@ public enum SceneCompiler {
                 for t in node.transforms.merged { let m = t.map.packed(amount: t.amount)
                     if isSolved { bends += "m = \(m.function.replacingOccurrences(of: "map", with: "bend"))(m, \(numbers) + \(at)); " }
                     // The first tear is looked across. Any after it only stop the step.
-                    let isFirst = t.map.tears && rest == nil, name = isFirst ? m.function.replacingOccurrences(of: "<false>", with: "") : m.function
-                    let call = "m = \(name)(m, \(numbers) + \(at)\(isFirst ? ", x" : m.function == "mapStep" ? ", from" : "")); "
+                    let isFirst = t.map.looksAcross && rest == nil, name = isFirst ? m.function.replacingOccurrences(of: "<false>", with: "") : m.function
+                    let call = "m = \(name)(m, \(numbers) + \(at)\(isFirst ? ", x" : t.map.usesStart ? ", from" : "")); "
                     if let r = rest { rest = r + call } else { maps += call; if isFirst { rest = "" } }
                     at += m.words.count
                 }
@@ -55,6 +60,7 @@ public enum SceneCompiler {
                 case .solid(let s): shape = "solidDistance<\(s.normals.count)>(m.p, \(numbers) + \(at))"
                 case .formula(let f):
                     functions[f.function] = f.source; shape = "\(f.function)(m.p, \(numbers) + \(at))"
+                    if let tear = f.tear { tears = true; let call = "tearAt(m, \(tear)(m.p)); "; if let r = rest { rest = r + call } else { maps += call } }
                     if !f.prelude.isEmpty, !preludes.contains(f.prelude) { preludes.append(f.prelude) }
                 }
                 march += "    { int level = 0; \(rest.map { "TORN(\(v), \(maps), \($0), \(shape))" } ?? "WARPED(\(v), \(maps), \(shape))") if (e < best) { best = e; owner = \(index) | level << 24; } }\n"
@@ -86,16 +92,18 @@ public enum SceneCompiler {
                     march += "    { const int level = 0; float e = solidDistance\(faces)(p, \(v)); if (e < best) { best = e; owner = \(index) | level << 24; } }\n"; hasMarched = true
                 }
             case .formula(let f):
-                functions[f.function] = f.source; hasMarched = true
+                functions[f.function] = f.source; hasMarched = true; tears = tears || f.tear != nil
                 if !f.prelude.isEmpty, !preludes.contains(f.prelude) { preludes.append(f.prelude) }
-                march += "    { const int level = 0; FORMULA(\(f.function), \(v), \(f.isCut)) if (e < best) { best = e; owner = \(index) | level << 24; } }\n"
+                march += "    { const int level = 0; FORMULA(\(f.function), \(v), \(f.isCut)) \(f.tear.map { "tear = min(tear, \($0)(q) * w[12]); " } ?? "")if (e < best) { best = e; owner = \(index) | level << 24; } }\n"
             } }
-            if case .formula(let f) = node.content, !f.sharesRays { blocks += "    best = min(best, CONTAINER(\(v)));\n" } else { blocks += march.dropFirst(before.count) }
+            blocks += march.dropFirst(before.count)
             if !isSolved { rest += march.dropFirst(before.count) }
             next += words
         }
         let count = max(next, 1)
         let source = """
+        #define PASSING \(scene.readsPassing ? 1 : 0)
+        #define SHARED \(shares ? 1 : 0)
         \(ShaderLibrary.common)
         struct Arena { float v[\(count)]; };
         \(isLocked ? "constant float kLocked[] = { \(pack(scene).map { $0.isFinite ? "\($0)f" : "0.0f" }.joined(separator: ", ")) };" : "")
@@ -114,16 +122,16 @@ public enum SceneCompiler {
         \(occlude)    return false;
         }
         constant bool kClears = \(scene.clearing != nil);
-        constant bool kTears = \(tears);
+        constant bool kTears = \(tears), kBounds = \(scene.bounds != nil);
         static float marchAll(float3 p, constant Frame& f, constant Arena& a, thread int& owner, thread float& tear) {
             const bool clearing = kClears;
             float best = 1e9f; owner = -1;
-        \(march)    return best;
+        \(march)    return kBounds ? max(best, solidEdge(p - f.bounds.xyz, f.bounds.w, f.edge.x)) : best;
         }
-        // The same for a block of rays: a formula that is not good for its neighbours is only its container.
+        // The same for a block of rays.
         static float marchBlocks(float3 p, constant Frame& f, constant Arena& a, bool clearing) {
             float best = 1e9f, tear = 1e9f; int owner;
-        \(blocks)    return min(best, tear);
+        \(blocks)    best = min(best, tear); return kBounds ? max(best, solidEdge(p - f.bounds.xyz, f.bounds.w, f.edge.x)) : best;
         }
         // Only the nodes that cannot be solved.
         static float marchRest(float3 p, constant Frame& f, constant Arena& a, thread int& owner, thread float& tear) {
@@ -135,14 +143,14 @@ public enum SceneCompiler {
         \(ShaderLibrary.geometryPasses)
         \(scene.palette == nil ? "" : ShaderLibrary.orbits(orbits, alongside))
         """
-        return CompiledScene(geometrySource: source, layout: layout, wordCount: count, hasMarchedNodes: hasMarched, marchesNearby: scene.clearing != nil && !bent.isEmpty, gathers: scene.palette != nil)
+        return CompiledScene(geometrySource: source, layout: layout, wordCount: count, hasMarchedNodes: hasMarched, marchesNearby: scene.clearing != nil && !bent.isEmpty, gathers: scene.palette != nil, countsPassing: scene.readsPassing, blockWords: shares ? 2 : 1)
     }
 
     /// What a palette colours by, at a point of node `index`. A repeat's level is in the hit record already.
     private static func orbit(_ node: Node, _ index: Int, words: String, at start: Int) -> String {
         guard case .formula(let f) = node.content, let name = f.orbit else { return "" }
         var at = start + placedWords, maps = ""
-        for t in node.transforms.merged { let m = t.map.packed(amount: t.amount); maps += "m = \(m.function)(m, \(words)\(at)\(m.function == "mapStep" ? ", from" : "")); "; at += m.words.count }
+        for t in node.transforms.merged { let m = t.map.packed(amount: t.amount); maps += "m = \(m.function)(m, \(words)\(at)\(t.map.usesStart ? ", from" : "")); "; at += m.words.count }
         let start = "constant float* w = \(words)\(start); "
         return "    case \(index): { \(start)" + (maps.isEmpty ? "const float3 q = placed(float4(p, 1), w); return \(name)(q, \(words)\(at), passes); }\n"
             : "Warp m = { placed(float4(p, 1), w), 1.0f, 0.0f, 1e9f, 1e9f }; const float3 from = m.p; (void)from; \(maps)return \(name)(m.p, \(words)\(at), passes); }\n")

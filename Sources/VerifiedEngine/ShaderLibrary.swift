@@ -5,7 +5,20 @@ enum ShaderLibrary {
     static let common = """
     #include <metal_stdlib>
     using namespace metal;
-    struct Frame { float4 eye, viewer, right, up, forward, light, lightRight, lightUp, marched, clearing; float unused, far; uint2 size; uint lightCells; float step; uint shadows; float hitSize; uint steps, passes; float corners, unit; float4 spot, grid; };
+    struct Frame { float4 eye, viewer, right, up, forward, light, lightRight, lightUp, marched, clearing; float reach, far; uint2 size; uint lightCells; float step; uint shadows; float hitSize; uint steps, passes; float corners, unit; float4 spot, grid, bounds, edge; };
+    // How far `p` is outside a solid of this radius around the middle: a ball at 0, a cube at 1 and what lies between, then a
+    // tetrahedron, an octahedron at 4, an icosahedron and a dodecahedron. Flat faces are the furthest of their planes, so no
+    // step of it goes too far. (Clear.to_face)
+    static float solidEdge(float3 p, float radius, float shape) {
+        const float3 q = abs(p);
+        if (shape <= 1.0f) { const float3 c = q - radius; return mix(length(p) - radius, length(max(c, 0.0f)) + min(max(c.x, max(c.y, c.z)), 0.0f), saturate(shape)); }
+        const float third = 0.57735027f;
+        if (shape < 2.5f) return third * (max(max(p.x + p.y + p.z, p.x - p.y - p.z), max(p.y - p.x - p.z, p.z - p.x - p.y)) - radius);
+        if (shape < 4.5f) return third * (q.x + q.y + q.z - radius);
+        const float3 s = q.yzx, l = q.zxy;
+        const float3 faces = shape < 5.5f ? 0.35682209f * s + 0.93417236f * l : 0.52573111f * (1.61803399f * q + s);
+        const float most = max(faces.x, max(faces.y, faces.z)); return (shape < 5.5f ? max(most, third * (q.x + q.y + q.z)) : most) - 0.85065081f * radius;
+    }
     struct Record { float t; uint normal, owner; float light; };   // owner: the node, and from bit 24 its level.   // the hit record: all the look pass knows
     struct Paint { half4 orbit; half2 shade, unused; };   // what a palette colours by
     struct SolvedHit { float t; float3 normal; int level; };   // level: of a repeat, 0 for its first shape
@@ -186,20 +199,20 @@ enum ShaderLibrary {
     // From the world to a node's own space, turned, moved and scaled.
     static float3 placed(float4 p, constant float* w) { return float3(dot(float4(w[0], w[1], w[2], w[3]), p), dot(float4(w[4], w[5], w[6], w[7]), p), dot(float4(w[8], w[9], w[10], w[11]), p)); }
     // Room cleared around the viewer, `v` away along the node's axes. (clearing_safe, clearing_adds)
+    // Further from the viewer than the room and twice its soft edge reach, it changes nothing, so it is only asked for
+    // nearer than that: `f.reach`, squared. A formula's loop is most of a step, but this was up to a tenth of a frame.
     static float cleared(float d, float3 v, constant Frame& f) {
-        const float radius = f.clearing.x, fade = f.clearing.z; const float3 c = abs(v) - radius;
-        const float inside = -mix(length(v) - radius, length(max(c, 0.0f)) + min(max(c.x, max(c.y, c.z)), 0.0f), f.clearing.y);
+        const float fade = f.clearing.z, inside = -solidEdge(v, f.clearing.x, f.clearing.y);
         const float soft = max(fade - abs(d - inside), 0.0f);
         return mix(d, max(d, inside) + soft * soft / (4.0f * fade), f.clearing.w);
     }
     // A placed formula. Words: 3 rows of 4, scale, container, step, then its own. Well outside the
     // container the distance to that is enough, and the formula is not run. (Clear.mono) A cut
     // formula ends at its container. (Clear.inter)
-    #define CONTAINER(w) ((w)[12] * (w)[14] * (length(placed(float4(p, 1), w)) - (w)[13]))
     #define FORMULA(name, words, cut) \\
         constant float* w = words; const float3 q = placed(float4(p, 1), w); \\
         float e = length(q) - w[13]; if (e < 0.05f * w[13]) { float inner = name(q, w + 15); e = cut ? max(e, inner) : inner; } e *= w[12]; \\
-        if (clearing) e = cleared(e, w[12] * placed(float4(p - f.viewer.xyz, 0), w), f); \\
+        if (clearing && distance_squared(p, f.viewer.xyz) < f.reach) e = cleared(e, w[12] * placed(float4(p - f.viewer.xyz, 0), w), f); \\
         e *= w[14];
     """
 
@@ -466,7 +479,7 @@ enum ShaderLibrary {
         constant float* w = words; Warp m = { placed(float4(p, 1), w), 1.0f, 0.0f, 1e9f, 1e9f }; \\
         float e = length(m.p) - w[13]; \\
         if (e < 0.05f * w[13]) { const float3 from = m.p; (void)from; maps e = max(e, stepFor(__VA_ARGS__, m)); tear = min(tear, m.cut * w[12]); } \\
-        e *= w[12]; if (clearing) e = cleared(e, w[12] * placed(float4(p - f.viewer.xyz, 0), w), f); \\
+        e *= w[12]; if (clearing && distance_squared(p, f.viewer.xyz) < f.reach) e = cleared(e, w[12] * placed(float4(p - f.viewer.xyz, 0), w), f); \\
         e *= w[14];
     // The same for a chain that tears: `rest` are the maps after the tear. The other side is only looked
     // at when the step would cross.
@@ -482,7 +495,7 @@ enum ShaderLibrary {
             } \\
             tear = min(tear, m.cut * w[12]); \\
         } \\
-        e *= w[12]; if (clearing) e = cleared(e, w[12] * placed(float4(p - f.viewer.xyz, 0), w), f); \\
+        e *= w[12]; if (clearing && distance_squared(p, f.viewer.xyz) < f.reach) e = cleared(e, w[12] * placed(float4(p - f.viewer.xyz, 0), w), f); \\
         e *= w[14];
 
     // Multiplies by `k` what lies `rel` from a centre: its factor now, whether the factor still grows
@@ -492,16 +505,29 @@ enum ShaderLibrary {
         if (grows) { m.c += m.s / max(r, 1e-6f); m.free = away > 0 ? min(m.free, away / m.s) : 0.0f; }
         m.s *= max(k, 1e-6f);
     }
-    // Words: centre, radius squared, amount.
+    // What moves only inside a ball and stretches by at most `most`. Seen from outside, `gap` before it, nothing does. (falloff_carried)
+    static void falloff(thread Warp& m, float gap, float size, float most) {
+        if (most <= 1.0f) return;
+        if (gap > 0.25f * size) radial(m, float3(0), m.p, most * gap / (most - 1.0f), 1.0f, true, gap); else m.s *= most;
+    }
+    // Words: centre, radius squared, amount, the most it stretches.
     static Warp mapInversion(Warp m, constant float* v) {
         const float3 centre = float3(v[0], v[1], v[2]), rel = m.p - centre; const float r2 = max(length_squared(rel), 1e-6f), r = sqrt(r2);
-        const float k = clamp(v[3] / r2, 0.05f, 20.0f);
-        radial(m, centre, rel, r, mix(1.0f, k, v[4]), k < 20.0f && v[4] > 0, r - 4.4721360f * sqrt(v[3])); return m;
+        const float k = clamp(v[3] / r2, 1.0f / v[5], v[5]);
+        radial(m, centre, rel, r, mix(1.0f, k, v[4]), k < v[5] && v[4] > 0, r - sqrt(v[3] * v[5])); return m;
     }
     // Words: inner and outer radius squared, amount.
     static Warp mapSphereFold(Warp m, constant float* v) {
         const float r2 = length_squared(m.p), r = sqrt(r2), k = r2 < v[1] ? v[1] / max(r2, v[0]) : 1.0f;
         radial(m, float3(0), m.p, r, mix(1.0f, k, v[2]), r2 > v[0] && v[2] > 0, r - sqrt(v[1])); return m;
+    }
+    // Words: the same, axis. (across_dist_le)
+    static Warp mapTube(Warp m, constant float* v) {
+        const float3 n = float3(v[3], v[4], v[5]), along = dot(m.p, n) * n; m.p -= along; m = mapSphereFold(m, v); m.p += along; return m;
+    }
+    // Words: the ball's radius, amount. (projection_isRadial)
+    static Warp mapProjection(Warp m, constant float* v) {
+        const float r = length(m.p); radial(m, float3(0), m.p, r, mix(1.0f, v[0] / max(r, 1e-5f), v[1]), v[1] > 0, 0.0f); return m;
     }
     // Words: limit on each axis, amount.
     template<bool REPEATS> static Warp mapBox(Warp m, constant float* v) {
@@ -549,8 +575,76 @@ enum ShaderLibrary {
         const float r = length(m.p); if (r < 1e-10f || v[2] <= 0) return m;
         const float k = mix(1.0f, exp(-ring(m, r, v[0], v[1]) * v[0]), v[2]); m.p *= k; m.s *= max(k, 1e-6f); return m;
     }
-    // Words: log of the ratio, phase, axis, turn for each ring.
     static float3 turned(float3 p, float3 n, float a) { float c; const float s = sincos(a, c); return p * c + cross(n, p) * s + n * dot(n, p) * (1.0f - c); }
+    // Words: axis, turn for each unit along it.
+    static Warp mapTwist(Warp m, constant float* v) {
+        const float3 n = float3(v[0], v[1], v[2]); const float a = dot(m.p, n), x = abs(v[3]) * length(m.p - a * n);
+        m.p = turned(m.p, n, v[3] * a); m.s *= 0.5f * (x + sqrt(x * x + 4.0f)); return m;
+    }
+    // Words: axis, turn for each unit away from it.
+    static Warp mapBend(Warp m, constant float* v) {
+        if (v[3] <= 0) return m;
+        const float3 n = float3(v[0], v[1], v[2]); const float a = dot(m.p, n); const float3 q = m.p - a * n;
+        const float r = length(q), x = 1.0f + v[3] * abs(a); float c; const float s = sincos(v[3] * r, c);
+        m.p = q * (1.0f + (r > 1e-6f ? a * s / r : 0.0f)) + n * (a * c); m.s *= sqrt(1.0f + x * x); return m;
+    }
+    // Words: axis, height, frequency, phase.
+    static Warp mapRipple(Warp m, constant float* v) {
+        const float3 n = float3(v[0], v[1], v[2]); m.p += n * (v[3] * sin(dot(m.p, n) * v[4] + v[5])); m.s *= 1.0f + abs(v[3] * v[4]); return m;
+    }
+    // Words: axis, turn in the middle, radius.
+    static Warp mapVortex(Warp m, constant float* v) {
+        const float3 n = float3(v[0], v[1], v[2]); const float r = length(m.p), slope = 1.5f * abs(v[3]) / v[4];
+        if (r >= v[4]) { falloff(m, r - v[4], v[4], 1.0f + slope * v[4]); return m; }
+        m.s *= 1.0f + slope * length(cross(m.p, n)); m.p = turned(m.p, n, v[3] * (1.0f - smoothstep(0.0f, 1.0f, r / v[4]))); return m;
+    }
+    // Words: centre, radius, amount.
+    static Warp mapPinch(Warp m, constant float* v) {
+        const float3 q = m.p - float3(v[0], v[1], v[2]); const float r = length(q), t = max(1.0f - r / v[3], 0.0f);
+        falloff(m, r - v[3], v[3], 1.0f + abs(v[4])); m.p -= q * (v[4] * t * t); return m;
+    }
+    // Words: radius, width of a shell for its size, its flat part, amount.
+    static Warp mapCompression(Warp m, constant float* v) {
+        const float r = max(length(m.p), 1e-5f); const float4 at = v[0] * float4(0.29289321881f, 0.38196601125f, 0.61803398875f, 1.0f), wide = v[1] * at;
+        falloff(m, r - v[0] * (1.0f + v[1]), v[0], 1.0f + v[3]);
+        const float moved = v[3] * dot(float4(1, -1, 1, -1), wide * (1.0f - smoothstep(float4(v[2]), float4(1.0f), abs(r - at) / wide))) * (1.0f - v[2]) / 1.5f;
+        m.p *= max(r + moved, 1e-5f) / r; return m;
+    }
+    // Words: rise of a layer, how far off the axis it is, turn of a layer.
+    static Warp mapHelix(Warp m, constant float* v) {
+        const float layer = round(m.p.y / v[0]); m.p.y -= layer * v[0]; tearAt(m, 0.5f * v[0] - abs(m.p.y));
+        m.p = turned(m.p, float3(0, 1, 0), -layer * v[2]); m.p.x -= v[1]; return m;
+    }
+    // Words: axis, radius, half a cell's angle, the least a chord of one is for its arc.
+    static Warp mapRing(Warp m, constant float* v) {
+        const float3 n = float3(v[0], v[1], v[2]); const bool tilted = n.y < 0.999999f; const float3 q = tilted ? toUpright(m.p, n, false) : m.p;
+        const float r = max(length(q.xz), 1e-6f); float a = any(q.xz != 0.0f) ? atan2(q.z, q.x) : 0.0f; a -= 2.0f * v[4] * round(a / (2.0f * v[4]));
+        tearAt(m, r * sin(clamp(v[4] - abs(a), 0.0f, 0.5f * M_PI_F)));
+        // Closer to the axis than this the law would stop every ray. Only a shape that reaches the axis can be there.
+        const float near = v[3] / v[5], at = max(r, 0.125f * near); radial(m, float3(0), m.p, at, max(near / at, 1.0f), true, r - near);
+        m.p = float3(r - v[3], q.y, v[3] * a); if (tilted) m.p = toUpright(m.p, n, true); return m;
+    }
+    // Words: what is added, passes.
+    static Warp mapSquares(Warp m, constant float* v) {
+        float2 z = m.p.xy; Warp flat = m;
+        for (int i = 0; i < int(v[2]); ++i) {
+            const float r = length(z), k = max(2.0f * r, 0.5f); tearAt(flat, abs(4.0f - r)); if (r > 4.0f) break;
+            flat.c += flat.s / k; flat.s *= k; flat.free = 0.0f; z = float2(z.x * z.x - z.y * z.y, 2.0f * z.x * z.y) + float2(v[0], v[1]);
+        }
+        flat.p = float3(z, m.p.z); flat.s = max(flat.s, m.s); return flat;
+    }
+    // Words: power, where it stops. Adds `add`, which moves with the point when `starts`.
+    static Warp bulb(Warp m, float n, float limit, float3 add, bool starts) {
+        const float r = length(m.p), k = max(r, 0.5f); tearAt(m, abs(limit - r)); if (r > limit) return m;
+        const float up = n * asin(clamp(m.p.z / max(r, 1e-12f), -1.0f, 1.0f)), about = any(m.p.xy != 0.0f) ? n * atan2(m.p.y, m.p.x) : 0.0f;
+        float cu, ca; const float su = sincos(up, cu), sa = sincos(about, ca), grown = pow(k, n - 1.0f);
+        m.p = pow(r, n) * float3(cu * ca, cu * sa, su) + add;
+        m.c += m.s * n / k; m.free = 0.0f; m.s = m.s * n * grown + (starts ? 1.0f : 0.0f); return m;   // (feedback_bend)
+    }
+    static Warp mapBulbStep(Warp m, constant float* v, float3 from) { return bulb(m, v[0], v[1], from, true); }
+    // Words: what is added, power, where it stops.
+    static Warp mapBulb(Warp m, constant float* v) { return bulb(m, v[3], v[4], float3(v[0], v[1], v[2]), false); }
+    // Words: log of the ratio, phase, axis, turn for each ring.
     static Warp mapSpiral(Warp m, constant float* v, thread Across& x) {
         const float r = length(m.p); if (r < 1e-10f) return m;
         const float3 axis = float3(v[2], v[3], v[4]); float o; const float n = ringAcross(m, r, v[0], v[1], x, o), k = exp(-o * v[0]), k2 = exp(-n * v[0]);
@@ -717,18 +811,57 @@ enum ShaderLibrary {
 
     static let geometryPasses = """
     struct Pass { uint block, parent; };
+    // For an atmosphere that asks how close a ray passed to surfaces: each step nearer than this, in the shape's own size,
+    // counts for as much as it is nearer. A step is as long as the shape is near, so this adds up the way itself, however it was
+    // cut into steps. Steps that all but touch count by their length too, but no more of them for finer pixels. A ray that
+    // grazes something and escapes keeps all it counted, or the halo would come loose from the edge. One that lands keeps only
+    // what it counted before it first touched anything: the app ends such a ray there, and thin shapes would drown otherwise.
+    // A block of rays must stop before any of its rays could begin to count.
+    // `SHARED`: a block counts along its own middle ray instead, and hands the count down with its depth, so it can go as far
+    // as in a scene that counts nothing. The count of a ray then differs by what the gap to that middle ray is worth: a look,
+    // never a hit. Not where steps are counted: those come in whole numbers, and blocks show in them.
+    // `WORDS` is how many numbers a block hands down: its depth, and then the count.
+    #if PASSING
+    constant float kNear = 0.04f, kPixels = 3.0f;
+    #endif
+    #if PASSING && !SHARED
+    #define NEARNESS(USUAL, GAP) max(USUAL, kNear * f.unit + (GAP))
+    #else
+    #define NEARNESS(USUAL, GAP) (USUAL)
+    #endif
+    #if PASSING && SHARED
+    #define WORDS 2
+    #else
+    #define WORDS 1
+    #endif
     // Shared rays: how far a whole block of pixels is clear. (Clear.of_neighbour)
     kernel void blocks(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], constant Pass& pass [[buffer(2)]],
                        device const float* in [[buffer(3)]], device float* out [[buffer(4)]], constant float* edges [[buffer(6)]], uint2 id [[thread_position_in_grid]]) {
         float t = 0;
-        if (pass.parent) { uint2 q = id * pass.block / pass.parent; t = in[q.y * ((f.size.x + pass.parent - 1) / pass.parent) + q.x]; }
+    #if PASSING && SHARED
+        float passing = 0;
+    #endif
+        if (pass.parent) {
+            uint2 q = id * pass.block / pass.parent; const uint k = WORDS * (q.y * ((f.size.x + pass.parent - 1) / pass.parent) + q.x); t = in[k];
+    #if PASSING && SHARED
+            passing = in[k + 1];
+    #endif
+        }
         const Aim look = aim(id, pass.block, f, edges); const float3 rd = look.rd; const float spread = look.spread;
         for (int i = 0; i < 300 && t < f.far; ++i) {
             float e = marchBlocks(f.eye.xyz + t * rd, f, a, kClears), gap = spread * t;
-            if (e < 3.0f * gap) break;
+            if (e < NEARNESS(3.0f * gap, gap)) break;
+    #if PASSING && SHARED
+            // As a single ray counts, for the share of its step that this shorter one is.
+            const float touch = max(0.0008f * t + 0.0005f * f.unit, kPixels * look.pixel / float(pass.block) * t);
+            passing += (e - gap) / e * max(kNear - e / f.unit, 0.0f) * min(e / touch, 1.0f);
+    #endif
             t += e - gap;
         }
-        out[id.y * ((f.size.x + pass.block - 1) / pass.block) + id.x] = t;
+        const uint k = WORDS * (id.y * ((f.size.x + pass.block - 1) / pass.block) + id.x); out[k] = t;
+    #if PASSING && SHARED
+        out[k + 1] = passing;
+    #endif
     }
     // Shared shadow rays: the same from the light. Its rays run side by side, so a block keeps one
     // width at every depth (light_block). `out` is how deep each cell is clear, from the light's side
@@ -772,7 +905,7 @@ enum ShaderLibrary {
     // on. A pass of its own: few rays need it, and inside the geometry pass it slows them all.
     kernel void nearby(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], constant Pass& pass [[buffer(2)]],
                        device const float* in [[buffer(3)]], device Record* out [[buffer(4)]], constant float* edges [[buffer(6)]], uint2 id [[thread_position_in_grid]]) {
-        float t = 0; if (pass.parent) { uint2 q = id / pass.parent; t = in[q.y * ((f.size.x + pass.parent - 1) / pass.parent) + q.x]; }
+        float t = 0; if (pass.parent) { uint2 q = id / pass.parent; t = in[WORDS * (q.y * ((f.size.x + pass.parent - 1) / pass.parent) + q.x)]; }
         const Aim look = aim(id, 1, f, edges); const float3 eye = f.eye.xyz, rd = look.rd; const float pixel = look.pixel, stop = min(f.far, clearedReach(f)); Record r = { -1.0f, 0, kNothing, 0 }; int who = -1;
         for (int i = 0; i < int(f.steps) && t < stop; ++i) {
             float tear = 1e9f, e = marchAll(eye + t * rd, f, a, who, tear);
@@ -783,12 +916,24 @@ enum ShaderLibrary {
     }
     kernel void geometry(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], constant Pass& pass [[buffer(2)]],
                          device const float* in [[buffer(3)]], device Record* out [[buffer(4)]],
-                         device const float* cleared [[buffer(5)]], constant float* edges [[buffer(6)]], uint2 id [[thread_position_in_grid]]) {
+                         device const float* cleared [[buffer(5)]], constant float* edges [[buffer(6)]],
+    #if PASSING
+                         device half2* passed [[buffer(7)]],
+    #endif
+                         uint2 id [[thread_position_in_grid]]) {
+    #if PASSING
+        float passing = 0, before = 0; int taken = 0;
+    #endif
         const Aim look = aim(id, 1, f, edges); const float3 eye = f.eye.xyz, rd = look.rd, light = f.light.xyz; const float pixel = look.pixel;
         int owner; SolvedHit hit = solveAll(eye, rd, a, owner);
         if (kFolds || kMarches) {
             float t = 0; bool landed = false;
-            if (pass.parent) { uint2 q = id / pass.parent; t = in[q.y * ((f.size.x + pass.parent - 1) / pass.parent) + q.x]; }
+            if (pass.parent) {
+                uint2 q = id / pass.parent; const uint k = WORDS * (q.y * ((f.size.x + pass.parent - 1) / pass.parent) + q.x); t = in[k];
+    #if PASSING && SHARED
+                passing = before = in[k + 1];
+    #endif
+            }
             if (kFolds && kClears) {   // what `nearby` found
                 const Record near = out[id.y * f.size.x + id.x]; t = max(t, clearedReach(f));
                 if (near.owner != kNothing && near.t < hit.t) { landed = true; hit.t = near.t; hit.normal = unpackNormal(near.normal); owner = int(near.owner); }
@@ -801,6 +946,10 @@ enum ShaderLibrary {
                 for (int i = 0; i < int(f.steps) && t < stop; ++i) {
                     float tear = 1e9f, e = marchRest(eye + t * rd, f, a, who, tear);
                     if (e < f.hitSize * pixel * t * f.step) { landed = true; break; }
+    #if PASSING
+                    const float near = 0.0008f * t, touch = max(near + 0.0005f * f.unit, kPixels * pixel * t), counted = max(kNear - e / f.unit, 0.0f);
+                    passing += counted * min(e / touch, 1.0f); before += e > near ? counted : 0.0f; taken += e > touch;
+    #endif
                     t += kTears ? min(e, tear + 0.25f * pixel * t + 1e-5f) : e;   // to the tear, and just across (step_to_cut)
                 }
                 if (landed) { hit.t = t; owner = who; hit.normal = slope(eye + t * rd, 0.5f * pixel * t, f, a); }
@@ -822,6 +971,9 @@ enum ShaderLibrary {
             }
         }
         out[id.y * f.size.x + id.x] = r;
+    #if PASSING
+        passed[id.y * f.size.x + id.x] = half2(half(0.25f * (owner < 0 ? passing : before)), half(min(float(taken) / 100.0f, 1.0f)));
+    #endif
     }
     """
 
@@ -889,47 +1041,88 @@ enum ShaderLibrary {
         } else for (int i = 0; i < count - 1; ++i) if (t >= stops[i].w && t <= stops[i + 1].w) { a = i; b = i + 1; const float gap = stops[b].w - stops[a].w; x = gap > 0 ? (t - stops[a].w) / gap : 0.0f; break; }
         return mix(stops[a].rgb, stops[b].rgb, mix(x, x * x * (3.0f - 2.0f * x), smoothing));
     }
-    // One pixel the way the app colours it: gradient, sun and spotlight, fog, then the grade. Linear light, 0 to 1.
-    static float3 painted(Record r, Paint paint, float3 rd, constant Frame& f, constant float4* v) {
+    AIR_FUNCTIONS
+    #if AIR
+    #define AIR_TAKEN , float2 passing, constant float4* air
+    #define AIR_GIVEN , passing, air
+    #define THROUGH_AIR(C) C = throughAir(C, r, rd, passing, f, air);
+    #define OVER_GRADE(C) C = overGrade(C, r, rd, passing, f, air);
+    #if PASSING
+    #define AIR_BUFFERS , constant float4* air [[buffer(8)]], device const half2* passed [[buffer(9)]]
+    #define AIR_READ const float2 passing = float2(passed[id.y * f.size.x + id.x]);
+    #else
+    #define AIR_BUFFERS , constant float4* air [[buffer(8)]]
+    #define AIR_READ const float2 passing = 0;
+    #endif
+    #else
+    #define AIR_TAKEN
+    #define AIR_GIVEN
+    #define THROUGH_AIR(C)
+    #define OVER_GRADE(C)
+    #define AIR_BUFFERS
+    #define AIR_READ
+    #endif
+    // One pixel the way the app colours it: gradient, sun and spotlight, what lies in between, then the grade. Linear light, 0 to 1.
+    static float3 painted(Record r, Paint paint, float3 rd, constant Frame& f, constant float4* v AIR_TAKEN) {
         float3 c = 0; const float inverse = v[4].z; const half4 orbit = paint.orbit;
         if (r.owner != kNothing) {
             const float3 n = unpackNormal(r.normal), p = f.eye.xyz + r.t * rd; const int mapping = int(v[0].y); float t = orbit.x;
             if (mapping == 1) t = orbit.y; else if (mapping == 2) t = saturate(r.t * inverse * 0.1f); else if (mapping == 3) t = orbit.z;
             else if (mapping == 4) t = saturate(n.y * 0.5f + 0.5f); else if (mapping == 5) t = mix(float(orbit.x), float(orbit.y), saturate(v[1].z));
-            const float3 own = gradientAt(fract(t * v[0].z + v[0].w), v + 10, int(v[0].x), v[1].x, v[1].y > 0);
+            const float3 own = gradientAt(fract(t * v[0].z + v[0].w), v + 9, int(v[0].x), v[1].x, v[1].y > 0);
+    #if SURFACE
+            c = surfaced(own, p, n, rd, paint, f, v, air);
+    #else
             const float3 to = (v[3].xyz - p) * inverse; const float far = max(length(to), 1e-6f); const float3 spot = to / far, warm = 1.0f + clamp(v[4].x, -1.0f, 1.0f) * float3(0.25f, 0, -0.45f);
             const float bright = max(dot(spot, n), 0.0f) * pow(far, -2.25f) * 0.25f * v[3].w * float(paint.shade.y), sunny = max(dot(v[2].xyz, n), 0.0f) * v[2].w * float(paint.shade.x) * (r.light > 0 ? 1.0f : 0.0f);
             const float ambient = (0.15f + 0.1f * (n.y * 0.5f + 0.5f)) * mix(1.0f, float(orbit.w), v[1].w);
             c = own * (bright * warm + sunny + ambient);
             const float edge = max(1.0f - saturate(-dot(n, rd)), 0.0f), glance = 0.04f + 0.96f * edge * edge * edge * edge * edge;
             c += 2.0f * glance * (pow(max(dot(n, normalize(spot - rd)), 1e-6f), v[4].y) * bright * warm + pow(max(dot(n, normalize(v[2].xyz - rd)), 1e-6f), v[4].y) * sunny);
+    #endif
         }
-        if (v[5].w > 1e-4f) c = mix(v[5].rgb, c, r.owner == kNothing ? 0.0f : saturate(exp(1.5f - 2.0f * r.t * inverse * v[5].w)));
+        THROUGH_AIR(c)
         c = clamp(c, 0.0f, 8.0f);
         if (v[4].w > 0) {   // around the colour wheel
             const float3 y = float3(dot(c, float3(0.299f, 0.587f, 0.114f)), dot(c, float3(0.596f, -0.274f, -0.322f)), dot(c, float3(0.211f, -0.523f, 0.312f)));
-            const float i = y.y * v[9].x - y.z * v[9].y, q = y.y * v[9].y + y.z * v[9].x;
+            const float i = y.y * v[8].x - y.z * v[8].y, q = y.y * v[8].y + y.z * v[8].x;
             c = mix(c, saturate(float3(y.x + 0.956f * i + 0.621f * q, y.x - 0.272f * i - 0.647f * q, y.x - 1.106f * i + 1.703f * q)), v[4].w);
         }
-        c = mix(float3(dot(c, float3(0.2126f, 0.7152f, 0.0722f))), c, v[7].x); c = (c - 0.5f) * v[7].y + 0.5f;
-        if (v[6].w > 1e-3f) {
-            const float light = dot(c, float3(0.299f, 0.587f, 0.114f)), from = mix(0.52f, 0.22f, v[6].w);
-            c += mix(v[6].rgb, saturate(c + 0.08f), 0.35f) * smoothstep(from - 0.18f, from + 0.18f, light) * (0.18f + 1.25f * v[6].w);
+        c = mix(float3(dot(c, float3(0.2126f, 0.7152f, 0.0722f))), c, v[6].x); c = (c - 0.5f) * v[6].y + 0.5f;
+        OVER_GRADE(c)
+        if (v[5].w > 1e-3f) {
+            const float light = dot(c, float3(0.299f, 0.587f, 0.114f)), from = mix(0.52f, 0.22f, v[5].w);
+            float amount = smoothstep(from - 0.18f, from + 0.18f, light) * (0.18f + 1.25f * v[5].w);
+    #if PASSING
+            if (r.owner != kNothing) amount += smoothstep(0.04f, 0.35f, saturate(passing.x * v[8].w)) * (0.25f + 0.95f * v[5].w);
+    #endif
+            c += mix(v[5].rgb, saturate(c + 0.08f), 0.35f) * amount;
         }
-        c *= 1.0f + v[7].w;
-        c = mix(float3(dot(c, float3(0.299f, 0.587f, 0.114f))), c, 1.0f + (1.0f - max(c.r, max(c.g, c.b))) * v[8].x);
-        c += v[8].y * (1.0f - c);
-        if (abs(v[8].z) > 1e-3f) { const float3 d = c - 0.5f; c = sign(d) * 0.5f * pow(abs(d) * 2.0f, 1.0f / (1.0f + 0.7f * v[8].z)) + 0.5f; }
+        c *= 1.0f + v[6].w;
+        c = mix(float3(dot(c, float3(0.299f, 0.587f, 0.114f))), c, 1.0f + (1.0f - max(c.r, max(c.g, c.b))) * v[7].x);
+        c += v[7].y * (1.0f - c);
+        if (abs(v[7].z) > 1e-3f) { const float3 d = c - 0.5f; c = sign(d) * 0.5f * pow(abs(d) * 2.0f, 1.0f / (1.0f + 0.7f * v[7].z)) + 0.5f; }
+        if (v[8].z > 1e-3f) {   // darker towards the picture's edges, whose half size is in the `w`s
+            const float2 at = saturate(0.5f + 0.5f * float2(dot(rd, f.right.xyz) / f.right.w, dot(rd, f.up.xyz) / f.up.w) / max(dot(rd, f.forward.xyz), 1e-6f)), q = at * (1.0f - at);
+            c *= mix(1.0f, 0.5f + 0.5f * pow(max(16.0f * q.x * q.y, 1e-4f), 0.2f), v[8].z);
+        }
         c = max(c, 0.0f);
-        c = mix(min(c, 1.0f), saturate(c * (2.51f * c + 0.03f) / (c * (2.43f * c + 0.59f) + 0.14f)), v[8].w);
-        return saturate(pow(max(c, 1e-4f), v[7].z));
+        c = mix(min(c, 1.0f), saturate(c * (2.51f * c + 0.03f) / (c * (2.43f * c + 0.59f) + 0.14f)), v[7].w);
+        return saturate(pow(max(c, 1e-4f), v[6].z));
+    }
+    // How much of a hit is left near the edge of the solid the scene is cut to.
+    static float kept(Record r, float3 rd, constant Frame& f) {
+        return f.edge.y > 0 && r.owner != kNothing ? 1.0f - smoothstep(-f.edge.y, 0.0f, solidEdge(f.eye.xyz + r.t * rd - f.bounds.xyz, f.bounds.w, f.edge.x)) : 1.0f;
     }
     kernel void look(constant Frame& f [[buffer(0)]], constant Look& look [[buffer(1)]], constant float4* colors [[buffer(2)]],
                      device const Record* in [[buffer(3)]], device uchar4* out [[buffer(4)]], constant float* edges [[buffer(6)]],
-                     constant float4* palette [[buffer(5)]], device const Paint* orbits [[buffer(7)]], uint2 id [[thread_position_in_grid]]) {
-        const Record r = in[id.y * f.size.x + id.x];
+                     constant float4* palette [[buffer(5)]], device const Paint* orbits [[buffer(7)]] AIR_BUFFERS, uint2 id [[thread_position_in_grid]]) {
+        const Record r = in[id.y * f.size.x + id.x]; AIR_READ
+        const float left = kept(r, aim(id, 1, f, edges).rd, f);
+        // Where the room behind the scene shows, nothing hit is clear. What glows there is added to the room.
+        const uchar alpha = f.edge.w > 0 ? (r.owner == kNothing ? 0 : f.edge.z > 0 ? uchar(255.0f * left + 0.5f) : 255) : 255;
         if (palette[0].x > 0) {
-            out[id.y * f.size.x + id.x] = uchar4(uchar3(encoded(painted(r, orbits[id.y * f.size.x + id.x], aim(id, 1, f, edges).rd, f, palette)) * 255.0f + 0.5f), 255); return;
+            out[id.y * f.size.x + id.x] = uchar4(uchar3(encoded(left * painted(r, orbits[id.y * f.size.x + id.x], aim(id, 1, f, edges).rd, f, palette AIR_GIVEN)) * 255.0f + 0.5f), alpha); return;
         }
         float3 c = look.sky.rgb * mix(1.15f, 0.6f, saturate(0.5f - aim(id, 1, f, edges).rd.y));
         if (r.owner != kNothing) {
@@ -937,9 +1130,11 @@ enum ShaderLibrary {
             const float4 whole = colors[r.owner & 0xffffff]; const float3 own = whole.w > 0 ? colors[uint(whole.w) + (r.owner >> 24)].rgb : whole.rgb;
             c = own * (look.ambient * (0.65f + 0.35f * n.y) * (0.5f + look.sky.rgb) + (1.0f - look.ambient) * r.light);
         }
-        out[id.y * f.size.x + id.x] = uchar4(uchar3(encoded(saturate(c)) * 255.0f + 0.5f), 255);
+        { const float3 rd = aim(id, 1, f, edges).rd; (void)rd; THROUGH_AIR(c) OVER_GRADE(c) }
+        out[id.y * f.size.x + id.x] = uchar4(uchar3(encoded(left * saturate(c)) * 255.0f + 0.5f), alpha);
     }
     // Where a ray found nothing the depth is as far as can be but not 0: a headset takes 0 for a pixel nobody drew.
+    // Which end is far depends on the projection: 0 on a headset, 1 in many windows.
     // Puts the finished picture on a display that wants colour and depth, pixel for pixel. `depths` turns a distance straight
     // ahead into the display's depth.
     struct Corner { float4 at [[position]]; uint layer [[render_target_array_index]]; };
@@ -958,7 +1153,7 @@ enum ShaderLibrary {
             #define AT(X, Y) float3(picture[(Y) * f.size.x + (X)].rgb)
             stored = mix(mix(AT(a.x, a.y), AT(b.x, a.y), w.x), mix(AT(a.x, b.y), AT(b.x, b.y), w.x), w.y) / 255.0f;
         }
-        return { float4(decodes ? decoded(stored) : stored, 1), r.owner == kNothing ? 1e-7f : clamp((depths.y - depths.x * ahead) / ahead, 1e-7f, 1.0f) };
+        return { float4(decodes == 2 ? sqrt(decoded(stored)) : decodes ? decoded(stored) : stored, float(picture[i].a) / 255.0f), r.owner == kNothing ? clamp(-depths.x, 1e-7f, 1.0f - 1e-6f) : clamp((depths.y - depths.x * ahead) / ahead, 1e-7f, 1.0f) };
     }
     // Puts the finished picture on screen.
     kernel void show(device const uchar4* picture [[buffer(0)]], texture2d<float, access::write> screen [[texture(0)]], uint2 id [[thread_position_in_grid]]) {

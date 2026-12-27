@@ -150,17 +150,17 @@ public struct Formula: Sendable {
     public var isCut: Bool
     /// How much of each distance to move.
     public var step: Float
-    /// Whether its distance holds for a ray's neighbours too. If not, shared rays stop at its container.
-    public var sharesRays: Bool
     /// Source shared by every formula that names the same.
     public var prelude: String
     /// `static float3 <orbit>(float3 p, constant float* v, int passes)`: what a palette colours by. The root of the orbit's trap, the
     /// share of the passes it took, and its angle, each from 0 to 1.
     public var orbit: String?
-    public init(function: String, source: String, values: [Float], container: Float, guarantee: Guarantee = .estimated, isCut: Bool = false, step: Float = 1, sharesRays: Bool = true, prelude: String = "", orbit: String? = nil) {
-        self.orbit = orbit
+    /// `static float <tear>(float3 p)`: how far the nearest place is where its distance jumps, so that a step can stop there. (step_to_cut)
+    public var tear: String?
+    public init(function: String, source: String, values: [Float], container: Float, guarantee: Guarantee = .estimated, isCut: Bool = false, step: Float = 1, prelude: String = "", orbit: String? = nil, tear: String? = nil) {
+        self.orbit = orbit; self.tear = tear
         self.function = function; self.source = source; self.values = values; self.container = container; self.guarantee = guarantee
-        self.isCut = isCut; self.step = step; self.sharesRays = sharesRays; self.prelude = prelude
+        self.isCut = isCut; self.step = step; self.prelude = prelude
     }
 }
 
@@ -228,7 +228,7 @@ public struct Camera: Sendable {
 /// Whether there is one is structure. The rest are values.
 public struct Clearing: Sendable {
     public var radius: Float
-    /// 0 is a ball, 1 a cube, along each node's own axes.
+    /// 0 is a ball, 1 a cube, along each node's own axes. Then the solids of `Bounds.shape`.
     public var squareness: Float
     /// Width of the soft edge.
     public var fade: Float
@@ -236,6 +236,20 @@ public struct Clearing: Sendable {
     public var strength: Float
     public init(radius: Float, squareness: Float = 0, fade: Float = 0.1, strength: Float = 1) {
         self.radius = radius; self.squareness = squareness; self.fade = fade; self.strength = strength
+    }
+}
+
+/// A solid the whole scene is cut to. Whether there is one is structure, and everything is marched then. The rest are values.
+public struct Bounds: Sendable {
+    public var centre: SIMD3<Float>, radius: Float
+    /// 0 is a ball and 1 a cube, with all that lies between. 2 is a tetrahedron, 4 an octahedron, 5 an icosahedron, 6 a dodecahedron.
+    public var shape: Float
+    /// How far inside its edge the scene starts to darken. 0 is a clean cut.
+    public var fade: Float
+    /// Whether it also turns clear there, where the room shows.
+    public var fadesOut: Bool
+    public init(centre: SIMD3<Float> = .zero, radius: Float, shape: Float = 0, fade: Float = 0, fadesOut: Bool = false) {
+        self.centre = centre; self.radius = radius; self.shape = shape; self.fade = fade; self.fadesOut = fadesOut
     }
 }
 
@@ -247,8 +261,17 @@ public struct Scene: Sendable {
     public var sky: SIMD3<Float>
     public var ambient: Float
     public var clearing: Clearing?
+    public var bounds: Bounds?
+    /// Whether the room behind the scene shows where nothing is hit. Look only.
+    public var showsRoom = false
     /// The app's way of colouring. Without one, each node has its own colour under one light.
     public var palette: Palette?
+    /// What surfaces look like, in place of the palette's own shading. nil is that shading.
+    public var surface: Surface?
+    /// What lies between the eye and the surfaces, from the first applied to the last.
+    public var atmospheres: [Atmosphere] = []
+    var readsPassing: Bool { atmospheres.contains(where: \.readsPassing) }
+    var readsSteps: Bool { atmospheres.contains(where: \.readsSteps) }
     /// In seconds. Only colours that pulse read it.
     public var time = 0.0
     public init(nodes: [Node], light: SIMD3<Float> = SIMD3(0.5, 0.8, 0.45), sky: SIMD3<Float> = SIMD3(0.55, 0.68, 0.85), ambient: Float = 0.25, clearing: Clearing? = nil) {

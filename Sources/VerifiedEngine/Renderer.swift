@@ -1,4 +1,5 @@
 import Metal
+import Synchronization
 import simd
 
 public struct Frame {
@@ -6,7 +7,8 @@ public struct Frame {
     var lightRight = SIMD4<Float>(), lightUp = SIMD4<Float>(), marched = SIMD4<Float>()
     /// The clearing: radius, squareness, fade, strength.
     var clearing = SIMD4<Float>()
-    var unused: Float = 0, far: Float = 200, size = SIMD2<UInt32>()
+    /// How far from the viewer the clearing still changes anything, squared.
+    var reach: Float = 0, far: Float = 200, size = SIMD2<UInt32>()
     var lightCells: UInt32 = 0
     /// The shortest step any formula asks for. Hits are as near as with full steps.
     var step: Float = 1
@@ -17,6 +19,9 @@ public struct Frame {
     var spot = SIMD4<Float>()
     /// The middle of the grid of distances, and half its width. 0 is no grid.
     var grid = SIMD4<Float>()
+    /// The solid the scene is cut to: centre and radius, 0 for none. Then its shape, its soft edge, whether that turns clear, and
+    /// whether the room shows.
+    var bounds = SIMD4<Float>(), edge = SIMD4<Float>()
 }
 
 /// What the geometry pass leaves for the look pass, one per pixel.
@@ -44,6 +49,10 @@ public final class Renderer {
         public var isExact: Bool
         /// Reads soft shadows, and the wider part of dark corners, from a coarse grid of distances made each frame.
         public var bakesShade = true
+        /// Lets blocks of rays go on where an atmosphere counts how close rays pass: a block counts along its middle ray and
+        /// hands that down. Much faster in a scene with glow. The glow is then a little different from ray to ray.
+        /// A scene that counts steps is left as it is.
+        public var sharesPassing = false
         public init(strategy: Strategy = .solved, isExact: Bool = false, sharesRays: Bool = true, sharesShadows: Bool = true, castsShadows: Bool = true, hitSize: Float = 0.5, steps: Int = 1000, isLocked: Bool = false) {
             self.isLocked = isLocked; self.isExact = isExact
             self.hitSize = hitSize; self.steps = steps; self.castsShadows = castsShadows; self.strategy = strategy; self.sharesRays = sharesRays; self.sharesShadows = sharesShadows
@@ -53,15 +62,21 @@ public final class Renderer {
 
     public let device: MTLDevice
     /// Geometry programs built so far. A value or look edit must not raise it.
-    public private(set) var geometryCompiles = 0
-    public private(set) var lastCompileSeconds = 0.0
-    private let queue: MTLCommandQueue, lookPipeline: MTLComputePipelineState, showPipeline: MTLComputePipelineState
+    public var geometryCompiles: Int { built.withLock { $0.geometryCompiles } }
+    public var lastCompileSeconds: Double { built.withLock { $0.lastCompileSeconds } }
+    private let queue: MTLCommandQueue, showPipeline: MTLComputePipelineState
     private let lookLibrary: MTLLibrary, writesDepth: MTLDepthStencilState
     private var shownPipelines: [[UInt]: MTLRenderPipelineState] = [:]
-    private struct Program { let blocks, lightBlocks, geometry: MTLComputePipelineState, nearby, orbits, bake: MTLComputePipelineState? }
-    private var programs: [String: Program] = [:]
-    /// Source that did not compile, so a window asking 60 times a second is told, not kept waiting.
-    private var failures: [String: any Error] = [:]
+    fileprivate struct Program { let blocks, lightBlocks, geometry: MTLComputePipelineState, nearby, orbits, bake: MTLComputePipelineState? }
+    /// What was built so far. Behind a lock, so that one thread can build while another draws.
+    private struct Built: @unchecked Sendable {
+        var programs: [String: Program] = [:], geometryCompiles = 0, lastCompileSeconds = 0.0
+        /// One for each surface and list of atmospheres, by their functions' names.
+        var looks: [[String]: MTLComputePipelineState] = [:]
+        /// Source that did not compile, so a window asking 60 times a second is told, not kept waiting.
+        var failures: [String: any Error] = [:]
+    }
+    private let built = Mutex(Built())
     /// What the light's map was made for. The camera is not in it.
     private struct LightKey: Equatable { let source: String, arena: [Float], light: SIMD3<Float> }
     private var lightKey: LightKey?, lightBuffers: [MTLBuffer] = [], lightCells: UInt32 = 0
@@ -74,8 +89,8 @@ public final class Renderer {
     private struct FrameKey: Equatable { let source: String, arena: [Float], frame: [UInt8], columns: [Float], rows: [Float], sharesRays: Bool, sharesShadows: Bool }
     /// What is kept for each eye.
     private struct Eye {
-        var width = 0, height = 0, key: FrameKey?, columns: [Float] = [], rows: [Float] = []
-        var records: MTLBuffer!, picture: MTLBuffer!, edges: MTLBuffer!, blocks: [MTLBuffer] = [], orbits: MTLBuffer!
+        var width = 0, height = 0, words = 1, key: FrameKey?, columns: [Float] = [], rows: [Float] = []
+        var records: MTLBuffer!, picture: MTLBuffer!, edges: MTLBuffer!, blocks: [MTLBuffer] = [], orbits: MTLBuffer!, passed: MTLBuffer?
     }
     private var eyes = [Eye()]
     /// Turn off to time frames, or to compare them.
@@ -97,32 +112,75 @@ public final class Renderer {
     public init(device: MTLDevice) throws {
         self.device = device
         queue = device.makeCommandQueue()!
-        let library = try device.makeLibrary(source: ShaderLibrary.look, options: nil)
-        lookPipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "look")!)
+        let library = try device.makeLibrary(source: ShaderLibrary.look(nil, []), options: nil)
+        let look = Built(looks: [[]: try device.makeComputePipelineState(function: library.makeFunction(name: "look")!)])
+        built.withLock { $0 = look }
         showPipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "show")!)
         lookLibrary = library
         let depth = MTLDepthStencilDescriptor(); depth.depthCompareFunction = .always; depth.isDepthWriteEnabled = true; writesDepth = device.makeDepthStencilState(descriptor: depth)!
     }
 
-    private func program(_ compiled: CompiledScene) throws -> Program {
-        if let known = programs[compiled.geometrySource] { return known }
-        if let failure = failures[compiled.geometrySource] { throw failure }
-        let start = ContinuousClock.now
-        let library: MTLLibrary
-        do { library = try device.makeLibrary(source: compiled.geometrySource, options: nil) } catch { failures[compiled.geometrySource] = error; throw error }
-        func pipeline(_ name: String) throws -> MTLComputePipelineState { try device.makeComputePipelineState(function: library.makeFunction(name: name)!) }
-        let built = Program(blocks: try pipeline("blocks"), lightBlocks: try pipeline("lightBlocks"), geometry: try pipeline("geometry"), nearby: compiled.marchesNearby ? try pipeline("nearby") : nil, orbits: compiled.gathers ? try pipeline("orbits") : nil, bake: compiled.gathers ? try pipeline("bake") : nil)
-        geometryCompiles += 1
-        lastCompileSeconds = (ContinuousClock.now - start) / .seconds(1)
-        programs[compiled.geometrySource] = built
-        return built
+    /// A scene whose programs are built, so that drawing it never waits for a compiler.
+    public struct Ready {
+        public let scene: Scene
+        fileprivate let options: Options, compiled: CompiledScene, program: Program, look: MTLComputePipelineState
     }
 
-    private func fit(_ i: Int, to view: EyeView) {
+    /// The scene with its programs, or nil while they are not built. Never compiles. Throws when they are known not to compile.
+    public func ready(_ scene: Scene, options: Options = Options()) throws -> Ready? {
+        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing), key = Self.lookKey(scene)
+        let (program, look, failure) = built.withLock { ($0.programs[compiled.geometrySource], $0.looks[key], $0.failures[compiled.geometrySource] ?? $0.failures[Self.name(key)]) }
+        if let failure { throw failure }
+        guard let program, let look else { return nil }
+        return Ready(scene: scene, options: options, compiled: compiled, program: program, look: look)
+    }
+
+    /// The same, and builds what is missing. Other threads may draw meanwhile.
+    @discardableResult
+    public func prepare(_ scene: Scene, options: Options = Options()) throws -> Ready {
+        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing)
+        return Ready(scene: scene, options: options, compiled: compiled, program: try program(compiled), look: try lookPipeline(scene))
+    }
+
+    /// What is cut to a solid is marched: a solved shape would need a rule of its own for every kind.
+    private static func fitting(_ options: Options, _ scene: Scene) -> Options {
+        guard scene.bounds != nil else { return options }
+        var options = options; options.strategy = .marched; options.isExact = false; return options
+    }
+
+    private func program(_ compiled: CompiledScene) throws -> Program {
+        let source = compiled.geometrySource, (known, failure) = built.withLock { ($0.programs[source], $0.failures[source]) }
+        if let known { return known }; if let failure { throw failure }
+        let start = ContinuousClock.now
+        let library: MTLLibrary
+        do { library = try device.makeLibrary(source: source, options: nil) } catch { built.withLock { $0.failures[source] = error }; throw error }
+        func pipeline(_ name: String) throws -> MTLComputePipelineState { try device.makeComputePipelineState(function: library.makeFunction(name: name)!) }
+        let made = Program(blocks: try pipeline("blocks"), lightBlocks: try pipeline("lightBlocks"), geometry: try pipeline("geometry"), nearby: compiled.marchesNearby ? try pipeline("nearby") : nil, orbits: compiled.gathers ? try pipeline("orbits") : nil, bake: compiled.gathers ? try pipeline("bake") : nil)
+        let seconds = (ContinuousClock.now - start) / .seconds(1)
+        built.withLock { $0.geometryCompiles += 1; $0.lastCompileSeconds = seconds; $0.programs[source] = made }
+        return made
+    }
+
+    /// A surface is lit by the palette's lights, so there is none without one.
+    private static func surface(_ scene: Scene) -> Surface? { scene.palette == nil ? nil : scene.surface }
+    private static func lookKey(_ scene: Scene) -> [String] { (surface(scene).map { [$0.function] } ?? []) + scene.atmospheres.map(\.function) }
+    private static func name(_ look: [String]) -> String { "look:" + look.joined(separator: ",") }
+
+    /// The look, by itself: another surface or atmosphere never compiles the shape again, unless it is the first to count how rays pass.
+    private func lookPipeline(_ scene: Scene) throws -> MTLComputePipelineState {
+        let key = Self.lookKey(scene), (known, failure) = built.withLock { ($0.looks[key], $0.failures[Self.name(key)]) }
+        if let known { return known }; if let failure { throw failure }
+        do {
+            let library = try device.makeLibrary(source: ShaderLibrary.look(Self.surface(scene), scene.atmospheres), options: nil), made = try device.makeComputePipelineState(function: library.makeFunction(name: "look")!)
+            built.withLock { $0.looks[key] = made }; return made
+        } catch { built.withLock { $0.failures[Self.name(key)] = error }; throw error }
+    }
+
+    private func fit(_ i: Int, to view: EyeView, words: Int) {
         let w = view.width, h = view.height
-        if eyes[i].width != w || eyes[i].height != h {
-            eyes[i] = Eye(width: w, height: h, records: device.makeBuffer(length: w * h * MemoryLayout<Record>.stride, options: .storageModeShared), picture: device.makeBuffer(length: w * h * 4, options: .storageModeShared),
-                          blocks: Self.blockSizes.map { device.makeBuffer(length: ((w + Int($0) - 1) / Int($0)) * ((h + Int($0) - 1) / Int($0)) * 4, options: .storageModePrivate)! }, orbits: device.makeBuffer(length: w * h * 16, options: .storageModeShared))
+        if eyes[i].width != w || eyes[i].height != h || eyes[i].words != words {
+            eyes[i] = Eye(width: w, height: h, words: words, records: device.makeBuffer(length: w * h * MemoryLayout<Record>.stride, options: .storageModeShared), picture: device.makeBuffer(length: w * h * 4, options: .storageModeShared),
+                          blocks: Self.blockSizes.map { device.makeBuffer(length: ((w + Int($0) - 1) / Int($0)) * ((h + Int($0) - 1) / Int($0)) * 4 * words, options: .storageModePrivate)! }, orbits: device.makeBuffer(length: w * h * 16, options: .storageModeShared))
         }
         if eyes[i].columns != view.columns || eyes[i].rows != view.rows {   // a new buffer: the GPU may still read the last one
             let edges = view.columns + view.rows
@@ -142,20 +200,26 @@ public final class Renderer {
     @discardableResult
     public func render(_ scene: Scene, views: [EyeView], options: Options = Options()) throws -> Timing {
         var timing = Timing()
-        try encode(scene, views: views, options: options) { part, body in timing[keyPath: part] += run(body) }
+        try encode(prepare(scene, options: options), views: views) { part, body in timing[keyPath: part] += run(body) }
         return timing
     }
     /// The same, for a frame that is on its way to a display: adds the work to `command` and does not wait.
     public func encode(_ scene: Scene, views: [EyeView], options: Options = Options(), to command: MTLCommandBuffer) throws {
-        try encode(scene, views: views, options: options) { _, body in
+        try encode(prepare(scene, options: options), views: views, to: command)
+    }
+    public func encode(_ ready: Ready, views: [EyeView], to command: MTLCommandBuffer) {
+        encode(ready, views: views) { _, body in
             let encoder = command.makeComputeCommandEncoder()!; body(encoder); encoder.endEncoding()
         }
     }
 
-    private func encode(_ scene: Scene, views: [EyeView], options: Options, pass: (WritableKeyPath<Timing, Double>, (MTLComputeCommandEncoder) -> Void) -> Void) throws {
+    private func encode(_ ready: Ready, views: [EyeView], pass: (WritableKeyPath<Timing, Double>, (MTLComputeCommandEncoder) -> Void) -> Void) {
         while eyes.count < views.count { eyes.append(Eye()) }
-        for (i, view) in views.enumerated() { fit(i, to: view) }
-        let compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked), program = try program(compiled)
+        // A surface may bring a sun of its own.
+        var scene = ready.scene; let surface = Self.surface(scene), options = ready.options, compiled = ready.compiled, program = ready.program
+        if let sun = surface?.sun, let place = scene.nodes.first?.placement { scene.light = simd_normalize(place.rotation.act(sun)) }
+        for (i, view) in views.enumerated() { fit(i, to: view, words: compiled.blockWords) }
+        if compiled.countsPassing { for i in views.indices where eyes[i].passed == nil { eyes[i].passed = device.makeBuffer(length: eyes[i].width * eyes[i].height * 4, options: .storageModePrivate); eyes[i].key = nil } }
         let arena = SceneCompiler.pack(scene)
         precondition(arena.count == compiled.wordCount, "program and arena layout must match")
         var shared = Frame(light: SIMD4(scene.light, 0))
@@ -163,12 +227,16 @@ public final class Renderer {
         shared.lightRight = SIMD4(lightRight, 0); shared.lightUp = SIMD4(simd_cross(scene.light, lightRight), 0)
         shared.marched = SceneCompiler.marchedBounds(scene, strategy: options.strategy, isExact: options.isExact)
         shared.shadows = options.castsShadows ? 1 : 0; shared.hitSize = options.hitSize; shared.steps = UInt32(options.steps)
-        if let p = scene.palette { shared.passes = p.gathers ? UInt32(max(p.passes, 1)) : 0; shared.corners = p.corners > 0 ? 1 : 0; shared.unit = p.unit; if p.softShadows { shared.shadows = 0; shared.spot = SIMD4(p.spot, options.castsShadows ? 1 : 2) } }
-        if let c = scene.clearing { shared.clearing = SIMD4(c.radius, min(max(c.squareness, 0), 1), max(c.fade, 1e-4), min(max(c.strength, 0), 1)) }
+        if let p = scene.palette { shared.passes = p.gathers || surface?.readsOrbit == true ? UInt32(max(p.passes, 1)) : 0; shared.corners = p.corners > 0 ? 1 : 0; shared.unit = p.unit; if p.softShadows { shared.shadows = 0; shared.spot = SIMD4(p.spot, options.castsShadows ? 1 : 2) }
+            if let surface { if !surface.readsOpenness { shared.corners = 0 }; if !surface.readsShadows { shared.shadows = 0; shared.spot.w = 0 } } }
+        if scene.palette == nil, let first = scene.nodes.first { shared.unit = first.placement.scale }
+        if let c = scene.clearing { shared.clearing = SIMD4(c.radius, min(max(c.squareness, 0), 6), max(c.fade, 1e-4), min(max(c.strength, 0), 1)); let reach = shared.clearing.x * (shared.clearing.y > 0 ? Float(3).squareRoot() : 1) + 2 * shared.clearing.z; shared.reach = reach * reach }
         if options.bakesShade, let p = scene.palette, let viewer = views.first?.viewer, shared.corners > 0 || shared.spot.w == 1 { shared.grid = Self.grid(around: viewer, in: SceneCompiler.marchedBounds(scene, strategy: .marched), unit: p.unit) }
+        if let b = scene.bounds { shared.bounds = SIMD4(b.centre, b.radius); shared.edge = SIMD4(b.shape, max(b.fade, 0), b.fadesOut ? 1 : 0, 0) }
+        shared.edge.w = scene.showsRoom ? 1 : 0
         for case .formula(let f) in scene.nodes.map(\.content) { shared.step = min(shared.step, f.step) }
         var frames = views.map { view in
-            var frame = shared; frame.eye = SIMD4(view.eye, 0); frame.viewer = SIMD4(view.viewer, simd_distance(view.eye, view.viewer)); frame.right = SIMD4(view.right, 0); frame.up = SIMD4(view.up, 0); frame.forward = SIMD4(view.forward, 0)
+            var frame = shared; frame.eye = SIMD4(view.eye, 0); frame.viewer = SIMD4(view.viewer, simd_distance(view.eye, view.viewer)); frame.right = SIMD4(view.right, view.span.x); frame.up = SIMD4(view.up, view.span.y); frame.forward = SIMD4(view.forward, 0)
             frame.far = view.far; frame.size = SIMD2(UInt32(view.width), UInt32(view.height)); return frame
         }
         // The light's map is not in it: it changes how fast shadows are found, not where they are.
@@ -220,7 +288,7 @@ public final class Renderer {
                 var pass = SIMD2<UInt32>(1, parent)
                 encoder.setBytes(&pass, length: 8, index: 2); encoder.setBuffer(eye.records, offset: 0, index: 4)
                 if let nearby = program.nearby { encoder.setComputePipelineState(nearby); dispatch(encoder, eye.width, eye.height) }
-                encoder.setComputePipelineState(program.geometry)
+                encoder.setComputePipelineState(program.geometry); if let passed = eye.passed, compiled.countsPassing { encoder.setBuffer(passed, offset: 0, index: 7) }
                 dispatch(encoder, eye.width, eye.height)
                 if let orbits = program.orbits {
                     // How many levels share the gradient. 0 for a shape without any.
@@ -239,15 +307,25 @@ public final class Renderer {
             colors += (0...node.levels).map { SIMD4(node.color(ofLevel: $0, at: scene.time), 0) }
         }
         let palette = scene.palette.flatMap { $0.stops.isEmpty ? nil : $0.packed(at: scene.time) } ?? [.zero]
+        let air = Self.air(scene, surface)
         pass(\.look) { encoder in
-            encoder.setComputePipelineState(lookPipeline)
-            encoder.setBytes(&look, length: MemoryLayout<Look>.stride, index: 1); bind(colors, at: 2, to: encoder); bind(palette, at: 5, to: encoder)
+            encoder.setComputePipelineState(ready.look)
+            encoder.setBytes(&look, length: MemoryLayout<Look>.stride, index: 1); bind(colors, at: 2, to: encoder); bind(palette, at: 5, to: encoder); if surface != nil || !scene.atmospheres.isEmpty { bind(air, at: 8, to: encoder) }
             for i in views.indices {
                 encoder.setBytes(&frames[i], length: MemoryLayout<Frame>.stride, index: 0); encoder.setBuffer(eyes[i].edges, offset: 0, index: 6)
-                encoder.setBuffer(eyes[i].records, offset: 0, index: 3); encoder.setBuffer(eyes[i].picture, offset: 0, index: 4); encoder.setBuffer(eyes[i].orbits, offset: 0, index: 7)
+                encoder.setBuffer(eyes[i].records, offset: 0, index: 3); encoder.setBuffer(eyes[i].picture, offset: 0, index: 4); encoder.setBuffer(eyes[i].orbits, offset: 0, index: 7); if scene.readsPassing { encoder.setBuffer(eyes[i].passed, offset: 0, index: 9) }
                 dispatch(encoder, eyes[i].width, eyes[i].height)
             }
         }
+    }
+
+    /// What the atmospheres read: the way into the first shape's space, the time and the inverse of its size, then the surface's values and theirs.
+    private static func air(_ scene: Scene, _ surface: Surface?) -> [SIMD4<Float>] {
+        func rows(_ v: [Float]) -> [SIMD4<Float>] { (0..<4).map { SIMD4(v[4 * $0], v[4 * $0 + 1], v[4 * $0 + 2], v[4 * $0 + 3]) } }
+        let place = scene.nodes.first?.placement ?? Placement(), back = simd_float3x3(place.rotation.inverse) * (1 / place.scale), move = -(back * place.position)
+        return (0..<3).map { SIMD4(back[0][$0], back[1][$0], back[2][$0], move[$0]) } + [SIMD4(Float(scene.time), 1 / place.scale, 0, 0)]
+            + (surface.map { s in rows(s.values) + [SIMD4(s.usesSceneColors ? 1 : 0, scene.palette?.spotSize ?? 0, scene.palette?.sunLevel ?? 1, s.sun == nil ? 0 : 1), SIMD4(s.sun ?? .zero, 0)] } ?? [])
+            + scene.atmospheres.flatMap { rows($0.values) }
     }
 
     /// As far around the viewer as soft shadows look, but no further than the shape goes. It moves by whole cells, so that
@@ -275,7 +353,8 @@ public final class Renderer {
 
     /// Adds the last picture of one eye to a render pass that has a depth attachment, at `corner` of its target and in `layer`.
     /// The pass must not have a rate map: the picture already has the display's own pixels, so each goes to its place as it is.
-    public func show(eye i: Int, view: EyeView, corner: SIMD2<Float> = .zero, layer: Int = 0, color: MTLPixelFormat, depth: MTLPixelFormat, in encoder: MTLRenderCommandEncoder) throws {
+    /// `storesRoots` writes the square root of linear light, for an upscaler that wants evenly seen steps in a target of floats.
+    public func show(eye i: Int, view: EyeView, corner: SIMD2<Float> = .zero, layer: Int = 0, storesRoots: Bool = false, color: MTLPixelFormat, depth: MTLPixelFormat, in encoder: MTLRenderCommandEncoder) throws {
         let format = [color.rawValue, depth.rawValue]
         if shownPipelines[format] == nil {
             let about = MTLRenderPipelineDescriptor(); about.vertexFunction = lookLibrary.makeFunction(name: "corner"); about.fragmentFunction = lookLibrary.makeFunction(name: "shown")
@@ -285,7 +364,7 @@ public final class Renderer {
         var frame = Frame(), layer = UInt32(layer), corner = corner, depths = SIMD2(view.depths.x, view.depths.y * view.unit)
         frame.size = SIMD2(UInt32(view.width), UInt32(view.height)); frame.right = SIMD4(view.right, 0); frame.up = SIMD4(view.up, 0); frame.forward = SIMD4(view.forward, 0)
         // A target that encodes sRGB itself, or keeps linear light, wants the colours back in linear light.
-        var decodes: UInt32 = [.bgra8Unorm_srgb, .rgba8Unorm_srgb, .rgba16Float].contains(color) ? 1 : 0
+        var decodes: UInt32 = storesRoots ? 2 : [.bgra8Unorm_srgb, .rgba8Unorm_srgb, .rgba16Float].contains(color) ? 1 : 0
         let isMerged = !view.shownColumns.isEmpty, shown = isMerged ? SIMD2(view.shownColumns.count, view.shownRows.count) : SIMD2(view.width, view.height)
         var merged = isMerged ? SIMD2(UInt32(shown.x), UInt32(shown.y)) : .zero; let places = isMerged ? view.shownColumns + view.shownRows : [0]
         encoder.setFragmentBuffer(device.makeBuffer(bytes: places, length: places.count * 4, options: .storageModeShared), offset: 0, index: 9); encoder.setFragmentBytes(&merged, length: 8, index: 10)

@@ -392,9 +392,88 @@ struct EngineTests {
             #expect(r.t.isFinite); if simd_length(SIMD3<Double>(camera.eye) + Double(r.t) * ray(i % size.0, i / size.0)) > 1.52 { Issue.record("a hit outside the container"); break }
         }
         // Where a distance jumps, the depth found depends on where the steps happen to land, shared or not.
-        let apart = zip(alone, shared).filter { $0.owner != $1.owner || (file.sharesRays && $0.owner != Record.nothing && abs($0.t - $1.t) > 0.01 * $0.t) }.count
-        #expect(file.sharesRays == (name != "Clowning Around"))
+        let apart = zip(alone, shared).filter { $0.owner != $1.owner || (!file.tears && $0.owner != Record.nothing && abs($0.t - $1.t) > 0.01 * $0.t) }.count
         #expect(Double(apart) < 0.025 * Double(hits), "\(apart) of \(hits)")
+    }
+
+    @Test("Rays stop where a formula says its distance jumps, so nothing just behind such an edge is passed")
+    func radialRepeat() throws {
+        // A ball just outside every doubling of the radius. From inside that edge only the next smaller one is seen.
+        let source = """
+        #define THRESHOLD_CUSTOM_RADIAL_REPEAT float2(0.69314718f, 0.0f)
+        float DE_Rings_Dist(float3 p, FormulaParams fp, float3x3 turn, int n) {
+            float k = exp2(floor(log2(max(length(p), 1e-6f)))); return k * (length(p / k - float3(1.05f, 0, 0)) - 0.04f);
+        }
+        """
+        let file = try FormulaFile(data: JSONSerialization.data(withJSONObject: ["threshfx": 2, "effect": ["kind": "fractal", "id": "rings", "name": "Rings", "functionStem": "Rings", "source": source]]))
+        let renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!); var formula = file.formula(container: 10)
+        for (stops, transforms) in [(true, []), (true, [Transform(.scale(1))]), (false, [])] as [(Bool, [Transform])] {
+            if !stops { formula.tear = nil }
+            try renderer.render(Scene(nodes: [Node(.formula(formula), transforms: transforms)]), camera: Camera(eye: SIMD3(0.9, 0, 0), target: SIMD3(1.05, 0, 0)), width: 33, height: 33)
+            let middle = renderer.records.contents().bindMemory(to: Record.self, capacity: 33 * 33)[16 * 33 + 16]
+            #expect((middle.owner == 0 && abs(middle.t - 0.11) < 0.005) == stops, "\(middle.t)")
+        }
+    }
+
+    @Test("A scene cut to a solid ends at its faces, whatever the solid, and shows the room where nothing is", arguments: [0, 0.5, 1, 2, 4, 5, 6] as [Float])
+    func bounds(shape: Float) throws {
+        /// The faces of each solid, listed one by one.
+        func outside(_ p: SIMD3<Double>) -> Double {
+            let r = 1.1, phi = (1 + 5.0.squareRoot()) / 2, signs = (0..<8).map { SIMD3<Double>($0 & 1 == 0 ? 1 : -1, $0 & 2 == 0 ? 1 : -1, $0 & 4 == 0 ? 1 : -1) }
+            func faces(_ all: [SIMD3<Double>], _ height: Double) -> Double { all.flatMap { n in signs.map { simd_dot(simd_normalize(n) * $0, p) } }.max()! - height }
+            switch shape {
+            case 2: return signs.filter { $0.x * $0.y * $0.z > 0 }.map { simd_dot($0, p) / 3.0.squareRoot() }.max()! - r / 3.0.squareRoot()
+            case 4: return faces([SIMD3(1, 1, 1)], r / 3.0.squareRoot())
+            case 5: return faces([SIMD3(1, 1, 1), SIMD3(0, 1, phi * phi), SIMD3(1, phi * phi, 0), SIMD3(phi * phi, 0, 1)], 0.85065080835204 * r)
+            case 6: return faces([SIMD3(phi, 1, 0), SIMD3(1, 0, phi), SIMD3(0, phi, 1)], 0.85065080835204 * r)
+            default: let q = simd_abs(p) - r, cube = simd_length(simd_max(q, .zero)) + min(q.max(), 0); return (simd_length(p) - r) * (1 - Double(shape)) + cube * Double(shape)
+            }
+        }
+        // A ball larger than any of them, so every hit is on the cut.
+        var scene = Scene(nodes: [Node(.solid(Solid(.cube)), placement: Placement(scale: 3))]); scene.bounds = Bounds(radius: 1.1, shape: shape); scene.showsRoom = true
+        let renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!), camera = Camera(eye: SIMD3(1.5, 2.2, 4)), n = 72, view = EyeView(camera, width: n, height: n)
+        try renderer.render(scene, views: [view])
+        let records = renderer.records.contents().bindMemory(to: Record.self, capacity: n * n), picture = renderer.picture.contents().bindMemory(to: SIMD4<UInt8>.self, capacity: n * n); var hits = 0
+        for y in 0..<n { for x in 0..<n {
+            let r = records[y * n + x], ray = simd_normalize(SIMD3<Double>(view.forward + 0.5 * (view.columns[x] + view.columns[x + 1]) * view.right + 0.5 * (view.rows[y] + view.rows[y + 1]) * view.up))
+            #expect(picture[y * n + x].w == (r.owner == 0 ? 255 : 0))
+            if r.owner == 0 { hits += 1; if abs(outside(SIMD3<Double>(view.eye) + Double(r.t) * ray)) > 0.04 { Issue.record("a hit off the faces, \(r.t) \(outside(SIMD3<Double>(view.eye) + Double(r.t) * ray)) at \(x) \(y)"); return } }
+            else if (0..<40).contains(where: { outside(SIMD3<Double>(view.eye) + (3 + 0.1 * Double($0)) * ray) < -0.06 }) { Issue.record("a hole at \(x) \(y)"); return }
+        } }
+        #expect(hits > 300, "\(hits)")
+    }
+
+    @Test("Built in the background: a scene is only ready once its programs are, and drawing it then compiles nothing")
+    func ready() throws {
+        let device = MTLCreateSystemDefaultDevice()!, renderer = try Renderer(device: device); var scene = Scene(nodes: [Node(.solid(Solid(.cube)))])
+        #expect(try renderer.ready(scene) == nil); try renderer.prepare(scene); let built = renderer.geometryCompiles; #expect(built == 1)
+        let ready = try #require(try renderer.ready(scene)), command = device.makeCommandQueue()!.makeCommandBuffer()!
+        renderer.encode(ready, views: [EyeView(Camera(eye: SIMD3(0, 0, 5)), width: 32, height: 32)], to: command); command.commit(); command.waitUntilCompleted()
+        #expect(renderer.records.contents().bindMemory(to: Record.self, capacity: 1024)[16 * 32 + 16].owner == 0)
+        scene.nodes[0].transforms = [.init(.mengerFold)]; #expect(try renderer.ready(scene) == nil); #expect(renderer.geometryCompiles == built)
+        var broken = Self.formulas["Mandelbulb"]!.formula(); broken.source = "nonsense"; broken.function = "nonsense"; scene.nodes[0] = Node(.formula(broken))
+        #expect(throws: (any Error).self) { try renderer.prepare(scene) }; #expect(throws: (any Error).self) { try renderer.ready(scene) }
+    }
+
+    @Test("The app's steps that the engine has no map of its own for land where the app puts them")
+    func appSteps() throws {
+        func chain(_ s: [TransformStep]) -> [Transform] { let c = TransformStep.chain(s); #expect(c.missing == 0); return c.transforms }
+        let p = SIMD3<Double>(-0.7, 0.4, -1.3), one = SIMD3<Float>(1, 1, 1)
+        func near(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Bool { simd_distance(a, b) < 1e-5 }
+        #expect(near(moved(p, chain([.init(kind: 2, strength: 0.8, p1: 0, p2: 0, axis: SIMD3(1, 1, 0.5))])), SIMD3(-0.7 + 0.8 * 1.4, 0.4, -1.3 + 0.4 * 2.6)))
+        #expect(near(moved(p, chain([.init(kind: 20, strength: 90, p1: 0, p2: 0, axis: SIMD3(0, 2, 0))])), SIMD3(-1.3, 0.4, 0.7)))
+        #expect(near(moved(p, chain([.init(kind: 21, strength: 0.5, p1: 0, p2: 0, axis: SIMD3(2, -2, 4))])), SIMD3(0.3, -0.6, 0.7)))
+        #expect(near(moved(p, chain([.init(kind: 18, strength: 1, p1: 0, p2: 0, axis: SIMD3(0, 0, 0.4))])), moved(p, [.init(.mirrors(p: 5, q: 3, turn: 0.4))])))
+        // A turn through the fourth dimension, against the app's formula for it.
+        let half = 35 * Double.pi / 180, a = simd_normalize(SIMD3(0.2, 1, 0.3)), y = p / 1.1, c = cos(half), s = sin(half)
+        #expect(near(moved(p, chain([.init(kind: 29, strength: 70, p1: 1.1, p2: 0, axis: SIMD3(0.2, 1, 0.3))])), 1.1 * (y - a * (2 * simd_dot(y, a) * s * s + (simd_length_squared(y) - 1) * s * c)) / simd_length_squared(c * a - s * y)))
+        #expect(chain([.init(kind: 0, strength: 0, p1: 0, p2: 0, axis: one)]).isEmpty)
+        // A step that adds its starting point starts at its group, so nothing may come before that.
+        var late = [TransformStep(kind: 15, strength: 1.5, p1: 0, p2: 0, axis: one), .init(kind: 27, strength: 2, p1: 2, p2: 0, axis: one)]; late[1].group = "b"
+        #expect(TransformStep.chain(late).missing == 1 && TransformStep.chain([late[1]]).missing == 0)
+        // A group's steps run together, and a step the engine lacks is counted.
+        var group = [TransformStep(kind: 16, strength: 1, p1: 0, p2: 0, axis: -0.5 * one), .init(kind: 15, strength: 1.5, p1: 0, p2: 0, axis: one)]; for i in group.indices { group[i].group = "a"; group[i].passes = 3 }
+        #expect(chain(group).count == 6); #expect(TransformStep.chain(group + [.init(kind: 99, strength: 1, p1: 0, p2: 0, axis: one)]).missing == 1)
     }
 
     @Test("Formulas live side by side, and only a new file compiles")
@@ -460,13 +539,101 @@ struct EngineTests {
         scene.clearing!.radius = 1; let compiles = renderer.geometryCompiles; _ = try draw(scene); #expect(renderer.geometryCompiles == compiles)
     }
 
+    static let surfaces: [SurfaceFile] = ((try? FileManager.default.contentsOfDirectory(at: app.appending(path: "Threshold/Examples/Formulas/Surface"), includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "threshfx" }.map { try! SurfaceFile(contentsOf: $0) }
+
+    @Test("A surface file sees the point in the shape's own space, its colour is the app's, and all of the app's compile", .enabled(if: hasApp))
+    func surfaceFiles() throws {
+        let renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!), turn = simd_quatf(angle: 0.9, axis: simd_normalize(SIMD3(0.3, 1, -0.4))), simple = try #require(Self.surfaces.first { $0.id == SceneFile.simpleID })
+        var scene = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)), placement: Placement(scale: 2, rotation: turn))]); var palette = Palette(); palette.stops = [SIMD4(1, 0, 0, 0)]; palette.unit = 2; scene.palette = palette
+        func middle() throws -> SIMD3<Double> {
+            try renderer.render(scene, camera: Camera(eye: SIMD3(0, 0, 8)), width: 65, height: 65); let c = renderer.picture.contents().assumingMemoryBound(to: SIMD4<UInt8>.self)[32 * 65 + 32]
+            return SIMD3(Double(c.x), Double(c.y), Double(c.z)) / 255
+        }
+        let plain = try middle(), compiles = renderer.geometryCompiles
+        for own in [true, false] {
+            scene.surface = simple.surface([0: 0.3], usesSceneColors: own); let q = SIMD3<Double>(turn.inverse.act(SIMD3(0, 0, 1))), light = simd_normalize(SIMD3<Double>(-0.5, 0.8, 0.7)), lit = 0.3 + 0.7 * max(simd_dot(q, light), 0), got = try middle()
+            for k in 0..<3 {
+                let color = own ? (k == 0 ? 1.0 : 0) : 0.53 + 0.38 * cos(2 * .pi * (0.57 + 0.22 * q.y + [0, 0.33, 0.67][k])), linear = max(min((color * lit).squareRoot(), 1), 1e-4)
+                #expect(abs(got[k] - (linear <= 0.0031308 ? 12.92 * linear : 1.055 * pow(linear, 1 / 2.4) - 0.055)) < 0.012, "\(own) \(k)")
+            }
+        }
+        #expect(Self.surfaces.count == 5); for file in Self.surfaces { scene.surface = file.surface(); scene.atmospheres = [Self.atmospheres[0].atmosphere([0: 0])]; #expect(try middle() != plain, "\(file.name)") }
+        #expect(renderer.geometryCompiles == compiles, "the shape is not compiled again")
+        #expect(try Self.surfaces.filter { $0.surface().readsShadows }.map(\.id) == ["threshold.surface.metallic"])
+        let loop = "{\"threshfx\": 2, \"effect\": {\"kind\": \"surface\", \"id\": \"t\", \"name\": \"T\", \"entry\": \"Surface_T\", \"source\": \"float3 Surface_T(SurfaceInput input, FormulaParams fp) { return input.orbitPoint; }\"}}"
+        #expect(throws: FormulaFile.Problem.self) { try SurfaceFile(data: Data(loop.utf8)) }
+    }
+
+    static let atmospheres: [AtmosphereFile] = ["Fog", "Glow", "Iteration Glow", "Depth Tint", "Height Fog", "Surface Haze"].map { try! AtmosphereFile(contentsOf: engine.appending(path: "Formulas/Atmospheres/\($0).threshfx")) }
+
+    /// One of the app's own shape: two in a row, a value of its own, and nothing it may not do.
+    @Test("Atmospheres stack in order, cost the shape no compile, and only a glow makes rays count what they pass")
+    func stackedAtmospheres() throws {
+        func file(_ body: String, graded: Bool = false) throws -> AtmosphereFile {
+            let source = "\(graded ? "// @graded\\n" : "")// @param 0 \"Amount\" default=0.5 min=0 max=1\\nfloat3 Atmosphere_T(AtmosphereInput input, FormulaParams fp) { \(body) }".replacing("\"", with: "\\\"").replacing("\\\\n", with: "\\n")
+            return try AtmosphereFile(data: Data("{\"threshfx\": 2, \"effect\": {\"kind\": \"atmosphere\", \"id\": \"t\", \"name\": \"T\", \"entry\": \"Atmosphere_T\", \"source\": \"\(source)\"}}".utf8))
+        }
+        let add = try file("return input.color + fp.params[0];"), halve = try file("return input.color * 0.5f;")
+        #expect(add.parameters.map(\.name) == ["Amount"])
+        var scene = Scene(nodes: [Node(.formula(.mandelbox()), placement: Placement(scale: 0.3))]); scene.sky = .zero
+        let camera = Camera(eye: SIMD3(0, 0, 6)), renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!)
+        // A corner of the picture, where there is only sky: linear light, from sRGB.
+        func corner(_ all: [Atmosphere]) throws -> Double {
+            scene.atmospheres = all; try renderer.render(scene, camera: camera, width: 64, height: 64)
+            let c = Double(renderer.picture.contents().load(as: UInt8.self)) / 255; return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        #expect(try abs(corner([add.atmosphere()]) - 0.5) < 0.01); #expect(try abs(corner([add.atmosphere([0: 0.8]), halve.atmosphere()]) - 0.4) < 0.01); #expect(try abs(corner([halve.atmosphere(), add.atmosphere([0: 0.8])]) - 0.8) < 0.01)
+        #expect(try abs(corner([add.atmosphere([0: 0.2]), add.atmosphere([0: 0.3])]) - 0.5) < 0.01, "the same file twice")
+        #expect(renderer.geometryCompiles == 1)
+        // Red light in a picture without saturation: grey if it is graded with the rest, red if it goes over it, wherever it is listed.
+        var plain = scene; plain.palette = Palette(); plain.palette?.stops = [SIMD4(1, 1, 1, 0)]; plain.palette?.saturation = 0
+        func first(_ all: [Atmosphere]) throws -> SIMD4<UInt8> { plain.atmospheres = all; try renderer.render(plain, camera: camera, width: 64, height: 64); return renderer.picture.contents().load(as: SIMD4<UInt8>.self) }
+        let red = "return input.color + float3(0.5f, 0, 0);", under = try first([file(red).atmosphere()]), over = try first([file(red, graded: true).atmosphere(), halve.atmosphere()])
+        #expect(under.x == under.y); #expect(over.x > 180 && over.y < 20, "\(over)")
+        let glow = Self.atmospheres[1], side = 1024; #expect(glow.atmosphere().readsPassing && !Self.atmospheres[0].atmosphere().readsPassing)
+var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = .zero; ball.atmospheres = [halve.atmosphere()]; let marched = Renderer.Options(strategy: .marched), seen = Camera(eye: SIMD3(0, 0, 4))
+        try renderer.render(ball, camera: seen, width: side, height: side, options: marched); let before = renderer.geometryCompiles
+        ball.atmospheres = [glow.atmosphere([0: 2])]; try renderer.render(ball, camera: seen, width: side, height: side, options: marched); #expect(renderer.geometryCompiles == before + 1)
+        let lit = UnsafeBufferPointer(start: renderer.picture.contents().assumingMemoryBound(to: SIMD4<UInt8>.self), count: side * side), nearby = zip(lit, UnsafeBufferPointer(start: renderer.records.contents().assumingMemoryBound(to: Record.self), count: side * side)).count { $1.owner == Record.nothing && $0.x > 8 }
+        #expect(lit[0].x < 8, "but not in the open")
+        #expect(nearby > 0, "a halo where rays only passed by")
+        #expect(throws: FormulaFile.Problem.self) { try file("#include <x>") }
+        scene.atmospheres = [try file("return input.fogColor;").atmosphere()]; #expect(throws: (any Error).self, "no atmosphere knows of another") { try renderer.render(scene, camera: camera, width: 64, height: 64) }
+        #expect(throws: FormulaFile.Problem.self) { try AtmosphereFile(contentsOf: Self.engine.appending(path: "Formulas/Kleinian.threshfx")) }
+    }
+
+    /// The count is a look, so a block may make it for its rays. What it may not do is move what they hit.
+    @Test("Blocks of rays can count the glow for their rays: the same hits, and nearly the same glow")
+    func sharedGlow() throws {
+        var scene = Scene(nodes: [Node(.formula(.mandelbox()), placement: Placement(scale: 0.3))]); scene.sky = .zero
+        let camera = Camera(eye: SIMD3(0, 0, 3.2)), renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!), side = 512
+        func draw(_ shares: Bool) throws -> (colors: [SIMD4<UInt8>], hits: [Record]) {
+            var options = Renderer.Options(castsShadows: false); options.sharesPassing = shares
+            try renderer.render(scene, camera: camera, width: side, height: side, options: options)
+            return (Array(UnsafeBufferPointer(start: renderer.picture.contents().assumingMemoryBound(to: SIMD4<UInt8>.self), count: side * side)),
+                    Array(UnsafeBufferPointer(start: renderer.records.contents().assumingMemoryBound(to: Record.self), count: side * side)))
+        }
+        scene.atmospheres = [Self.atmospheres[1].atmosphere([0: 2])]
+        let alone = try draw(false), shared = try draw(true), hits = alone.hits.count { $0.owner != Record.nothing }
+        let moved = zip(alone.hits, shared.hits).count { ($0.owner == Record.nothing) != ($1.owner == Record.nothing) || abs($0.t - $1.t) > 0.02 * $0.t }
+        func light(_ c: [SIMD4<UInt8>]) -> Double { c.reduce(0.0) { $0 + Double($1.x) } / Double(c.count) }
+        let off = zip(alone.colors, shared.colors).reduce(0.0) { $0 + abs(Double($1.0.x) - Double($1.1.x)) } / Double(side * side)
+        #expect(hits > side * side / 10 && light(alone.colors) > 8, "there is a shape, and it glows")
+        #expect(Double(moved) < 0.005 * Double(hits), "\(moved) of \(hits) hits moved")
+        #expect(off < 6, "colours differ by \(off) of 255 on average")
+        #expect(abs(light(shared.colors) - light(alone.colors)) < 0.02 * light(alone.colors), "as bright")
+        // Steps come in whole numbers, and blocks would show in them. Such a scene keeps its program and its picture.
+        scene.atmospheres = [Self.atmospheres[2].atmosphere()]; let counted = try draw(false), compiles = renderer.geometryCompiles, same = try draw(true)
+        #expect(renderer.geometryCompiles == compiles && counted.colors == same.colors)
+    }
+
     /// The numbers are what the app's own code packs for the same files.
     @Test("Scenes open where the app opens them, and say what is not drawn", .enabled(if: hasApp))
     func scenes() throws {
-        func open(_ name: String) throws -> SceneFile { try SceneFile(data: Data(contentsOf: Self.app.appending(path: "Threshold/Examples/Scenes/\(name).thresh")), formulas: SceneFile.formulas(Self.formulas.values.filter { $0.name != "Menger Sponge" })) }
+        func open(_ name: String) throws -> SceneFile { try SceneFile(data: Data(contentsOf: Self.app.appending(path: "Threshold/Examples/Scenes/\(name).thresh")), formulas: SceneFile.formulas(Self.formulas.values.filter { $0.name != "Menger Sponge" }), atmospheres: Self.atmospheres, surfaces: Self.surfaces) }
         let palace = try open("Crystal Palace"), node = palace.scene.nodes[0], turn = simd_float3x3(node.placement.rotation) * node.placement.scale
         #expect(simd_distance(turn.columns.2, -SIMD3(1.6304601, -0.04794254, -0.16536044)) < 1e-4 && simd_distance(turn.columns.0, SIMD3(-0.1080629, 0.9409125, -1.3383008)) < 1e-4)
-        let p = try #require(palace.scene.palette); #expect(p.mapping == .iterations && p.stops.count == 5 && abs(p.repeats - 0.4702508) < 1e-6 && p.passes == 8 && p.unit == node.placement.scale && p.fogAmount > 0)
+        let p = try #require(palace.scene.palette); #expect(p.mapping == .iterations && p.stops.count == 5 && abs(p.repeats - 0.4702508) < 1e-6 && p.passes == 8 && p.unit == node.placement.scale && palace.scene.atmospheres.map { $0.values[0] > 0 } == [true, true])
         #expect(node.placement.position == SIMD3(0.10291105, -4.620385, 2.089306) && palace.missing.isEmpty)
         #expect(abs(palace.camera.far / node.placement.scale - 24) < 1e-3)
         let c = try #require(palace.scene.clearing), size = node.placement.scale
@@ -488,8 +655,34 @@ struct EngineTests {
         for t in maps {
             let amount = min(max(Double(t.amount), 0), 1); var q = p
             switch t.map {
-            case .inversion(let c, let r): let v = p - d(c); q = d(c) + v * min(max(Double(r * r) / simd_length_squared(v), 0.05), 20)
+            case .inversion(let c, let r, let isLimited): let v = p - d(c), k = Double(r * r) / simd_length_squared(v); q = d(c) + v * (isLimited ? min(max(k, 0.05), 20) : k)
+            case .tubeFold(let i, let o, let axis):
+                let n = simd_normalize(d(axis)), along = simd_dot(p, n) * n, r = simd_length(p - along); q = r < Double(o) ? along + (p - along) * pow(Double(o) / max(r, Double(i)), 2) : p
+            case .twist(let axis, let turn): p = about(p, d(axis), Double(turn) * simd_dot(p, simd_normalize(d(axis)))); continue
+            case .bend(let axis, let turn):
+                let n = simd_normalize(d(axis)), a = simd_dot(p, n), away = p - a * n, r = simd_length(away); p = away + a * (cos(Double(turn) * r) * n + sin(Double(turn) * r) * away / r); continue
+            case .ripple(let axis, let height, let frequency, let phase): let n = simd_normalize(d(axis)); p += Double(height) * sin(simd_dot(p, n) * Double(frequency) + Double(phase)) * n; continue
+            case .vortex(let axis, let turn, let radius): let s = min(simd_length(p) / Double(radius), 1); p = about(p, d(axis), Double(turn) * (1 - s * s * (3 - 2 * s))); continue
+            case .pinch(let c, let radius, let a): let v = p - d(c), s = max(1 - simd_length(v) / Double(radius), 0); p -= Double(a) * s * s * v; continue
+            case .compression(let radius, let width, let core, let a):
+                let r = simd_length(p); var to = r
+                for (k, at) in [1 - 0.5.squareRoot(), (3 - 5.0.squareRoot()) / 2, (5.0.squareRoot() - 1) / 2, 1].enumerated() {
+                    let middle = at * Double(radius), wide = middle * Double(width), s = min(max((abs(r - middle) / wide - Double(core)) / Double(1 - core), 0), 1)
+                    to += (k % 2 == 0 ? 1 : -1) * Double(a) * wide * Double(1 - core) / 1.5 * (1 - s * s * (3 - 2 * s))
+                }
+                p *= max(to, 1e-5) / r; continue
+            case .helix(let rise, let radius, let turn): let k = (p.y / Double(rise)).rounded(); p = about(p - SIMD3(0, k * Double(rise), 0), SIMD3(0, 1, 0), -k * Double(turn)) - SIMD3(Double(radius), 0, 0); continue
+            case .ring(let axis, let radius, let copies):
+                let up = simd_quatd(from: simd_normalize(d(axis)), to: SIMD3(0, 1, 0)), v = up.act(p), cell = 2 * Double.pi / Double(copies), a = remainder(atan2(v.z, v.x), cell)
+                p = up.inverse.act(SIMD3(hypot(v.x, v.z) - Double(radius), v.y, Double(radius) * a)); continue
+            case .squares(let add, let passes):
+                for _ in 0..<passes where hypot(p.x, p.y) <= 4 { p = SIMD3(p.x * p.x - p.y * p.y + Double(add.x), 2 * p.x * p.y + Double(add.y), p.z) }
+                continue
+            case .bulbStep(let n, let limit, let add):
+                let r = simd_length(p); if r > Double(limit) { continue }
+                let up = Double(n) * asin(p.z / r), side = Double(n) * atan2(p.y, p.x); p = pow(r, Double(n)) * SIMD3(cos(up) * cos(side), cos(up) * sin(side), sin(up)) + (add.map(d) ?? p0); continue
             case .sphereFold(let i, let o): let r = simd_length(p); q = r < Double(o) ? p * pow(Double(o) / max(r, Double(i)), 2) : p
+            case .projection(let r): q = p * (Double(r) / simd_length(p))
             case .boxFold(let l, let repeats):
                 q = each(p) { x, k in
                     var x = x; let l = Double(l[k])
@@ -539,7 +732,7 @@ struct EngineTests {
 
     static let maps: [(String, [Transform])] = [
         ("inversion", [.init(.inversion(centre: SIMD3(0.4, 0.2, -0.1), radius: 1.3), amount: 0.7)]),
-        ("sphere fold", [.init(.sphereFold(inner: 0.5, outer: 1.4))]), ("box fold", [.init(.boxFold(limit: SIMD3(0.7, 0.5, 0.9), repeats: false), amount: 0.8)]),
+        ("projection", [.init(.projection(radius: 0.4), amount: 0.4)]), ("sphere fold", [.init(.sphereFold(inner: 0.5, outer: 1.4))]), ("box fold", [.init(.boxFold(limit: SIMD3(0.7, 0.5, 0.9), repeats: false), amount: 0.8)]),
         ("mirror hall", [.init(.boxFold(limit: SIMD3(0.7, 0.5, 0.9), repeats: true))]), ("menger", [.init(.mengerFold)]), ("offset", [.init(.offsetFold(SIMD3(-0.4, 0.3, -0.2)), amount: 0.9)]),
         ("kaleidoscope", [.init(.kaleidoscope(segments: 5, rotation: 0.3, axis: SIMD3(0.3, 1, 0.2)))]), ("shells", [.init(.shells(spacing: 0.9), amount: 0.8)]),
         ("scale repeat", [.init(.scaleRepeat(ratio: 1.8, phase: 0.3), amount: 0.6)]),
@@ -547,6 +740,14 @@ struct EngineTests {
         ("icosahedron", [.init(.mirrors(p: 5, q: 3, turn: 0.4))]), ("prism", [.init(.mirrors(p: 2, q: 7, turn: 0))]), ("honeycomb", [.init(.honeycomb(p: 5, q: 3, r: 4, size: 3.2, turn: 0.5), amount: 0.7)]),
         ("tiling", [.init(.tiling(cell: SIMD3(1.1, 0, 1.4), mirrored: false))]), ("mirrored tiling", [.init(.tiling(cell: SIMD3(1.1, 0.9, 1.4), mirrored: true), amount: 0.8)]),
         ("mandelbox steps", [.init(.mandelboxStep(limit: 1, inner: 0.5, outer: 1, scale: 1.8)), .init(.mandelboxStep(limit: 1, inner: 0.5, outer: 1, scale: 1.8))]),
+        ("tube fold", [.init(.tubeFold(inner: 0.5, outer: 1.2, axis: SIMD3(0.2, 1, 0.3)), amount: 0.8)]), ("twist", [.init(.twist(axis: SIMD3(0.2, 1, 0), turn: 1.8))]), ("bend", [.init(.bend(axis: SIMD3(0, 1, 0.3), turn: 0.9))]),
+        ("ripple", [.init(.ripple(axis: SIMD3(1, 0.5, 0), height: 0.15, frequency: 6, phase: 0.4))]), ("vortex", [.init(.vortex(axis: SIMD3(0, 1, 0.5), turn: 2.5, radius: 1.1))]),
+        ("pinch", [.init(.pinch(centre: SIMD3(0.3, 0.3, 0.2), radius: 0.9, amount: 0.8))]), ("bulge", [.init(.pinch(centre: SIMD3(0.4, 0.2, 0.2), radius: 0.8, amount: -1.2))]),
+        ("compression shells", [.init(.compression(radius: 0.9, width: 0.12, core: 0.5, amount: 1.4))]), ("helix", [.init(.helix(rise: 0.7, radius: 0.9, turn: 0.8))]),
+        ("ring", [.init(.ring(axis: SIMD3(0.3, 1, 0), radius: 1.1, copies: 5))]), ("ring of one", [.init(.ring(axis: SIMD3(0, 1, 0), radius: 0.8, copies: 1))]),
+        ("squares", [.init(.squares(add: SIMD2(-0.4, 0.3), passes: 3))]), ("bulb steps", (0..<2).map { _ in Transform(.bulbStep(power: 3, limit: 2, add: nil)) }), ("bulb step with a constant", [.init(.bulbStep(power: 8, limit: 2, add: SIMD3(0.2, -0.1, 0.3)))]),
+        ("a turn through the fourth dimension", TransformStep(kind: 29, strength: 70, p1: 1.1, p2: 0, axis: SIMD3(0.2, 1, 0.3)).transforms!),
+        ("twist after a tear", [.init(.tiling(cell: SIMD3(1.3, 0, 1.3), mirrored: false)), .init(.helix(rise: 0.8, radius: 0.2, turn: 0.5)), .init(.twist(axis: SIMD3(0, 1, 0), turn: 0.9))]),
         ("plane fold", [.init(.planeFold(normal: SIMD3(1, 0.4, -0.3), distance: 0.2))]),
         ("fold and scale, three times", (0..<3).flatMap { _ in [Transform(.mengerFold), .init(.planeFold(normal: SIMD3(0, 0, 1), distance: 0.3)), .init(.similarity(scale: 1.5, rotation: simd_quatf(angle: 0.3, axis: SIMD3(0, 1, 0)), move: SIMD3(-0.7, -0.5, -0.4))), .init(.scale(0.9))] }),
         // Scales and moves that pass every fold with fixed axes, and a turn that passes only the planes.
@@ -642,7 +843,7 @@ struct EngineTests {
     }
 
     func check(_ name: String, _ maps: [Transform], solved: Bool) throws {
-        let isFar = ["inversion", "sphere fold", "scale repeat", "spiral"].contains(name)
+        let isFar = ["inversion", "sphere fold", "tube fold", "scale repeat", "spiral"].contains(name)
         // Further out and larger where the transform would leave only a speck of it.
         let centre = isFar ? SIMD3(1.0, 0.5, 0.4) : SIMD3(0.35, 0.3, 0.25), size = isFar ? 0.55 : 0.3
         let ball = Formula(function: "offBall", source: "static float offBall(float3 p, constant float* v) { return length(p - float3(v[0], v[1], v[2])) - v[3]; }", values: [centre.x, centre.y, centre.z, size].map(Float.init), container: 2.2)
@@ -804,7 +1005,7 @@ struct EngineTests {
         #expect(file.missing.isEmpty && file.scene.nodes[0].transforms.count == 7)
         #expect(try scene(#"{},{"combine":"subtract"}"#).missing == ["a level that subtracts"])
         #expect(try scene("", #"{"type":13,"strength":1,"p1":0,"p2":0,\#(group),"groupMode":"mandelbox"}"#).missing == ["1 space transform"])
-        #expect(try scene("", #"{"type":0,"strength":1,"p1":0,"p2":0}"#).missing == ["1 space transform"])
+        #expect(try scene("", #"{"type":27,"strength":2.5,"p1":2,"p2":0}"#).missing == ["1 space transform"])   // only whole powers
     }
 
     @Test("Locking changes the program and not the picture, and an unlocked scene still changes freely")
@@ -951,6 +1152,21 @@ struct EngineTests {
         }
     }
 
+    @Test("A smaller picture for a headset looks where the display does, and a little past its edge")
+    func fewerPixels() throws {
+        let h = headset(), full = h.views[0], pixel = SIMD2<Float>(1.6, 1.45), size = SIMD2(Int((Float(full.width) / pixel.x).rounded(.up)) + 2, Int((Float(full.height) / pixel.y).rounded(.up)) + 2)
+        let small = EyeView(sceneFromEye: h.eyes[0], projection: h.projections[0], width: size.x, height: size.y, rates: h.map, pixel: pixel)
+        #expect(EyeView(sceneFromEye: h.eyes[0], projection: h.projections[0], width: full.width, height: full.height, rates: h.map, pixel: SIMD2(1, 1)) == full)
+        for (mine, all, step) in [(small.columns, full.columns, pixel.x), (small.rows, full.rows, pixel.y)] {
+            for (i, edge) in mine.enumerated() {
+                let p = Float(i) * step, k = min(Int(p), all.count - 2)   // the last spacing goes on past the end
+                #expect(abs(edge - (all[k] + (p - Float(k)) * (all[k + 1] - all[k]))) < 2e-3, "\(i)")
+            }
+            let way: Float = mine[1] > mine[0] ? 1 : -1; #expect(zip(mine, mine.dropFirst()).allSatisfy { way * ($1 - $0) > 0 })
+        }
+        #expect(small.span == full.span)
+    }
+
     @Test("With uneven pixels, sharing rays leaves the picture alone, and two eyes together are each eye alone")
     func unevenSharing() throws {
         renderer.keepsFrames = false
@@ -1046,6 +1262,23 @@ struct EngineTests {
         scene.palette!.stops = [SIMD4(0.2, 0.5, 0.9, 0)]; _ = try check { _ in SIMD3(0.2, 0.5, 0.9) }
         scene.palette!.cycling = 1; scene.time = 0.3; scene.palette!.gamma = 0.8; _ = try draw(scene, options); #expect(renderer.geometryCompiles == compiles && renderer.frames == frames)
         scene.palette!.corners = 1; _ = try draw(scene, options); #expect(renderer.geometryCompiles == compiles && renderer.frames == frames + 1)   // gathered with the hit
+    }
+
+    @Test("A vignette leaves the middle alone, and darkens the corners alike and by the app's amount")
+    func vignette() throws {
+        var scene = Scene(nodes: [Node(.solid(Solid(.cube)), placement: Placement(scale: 40))]); scene.palette = Palette(); scene.palette?.stops = [SIMD4(1, 1, 1, 0)]; scene.palette?.corners = 0
+        scene.palette?.mapping = .depth; scene.palette?.spotStrength = 0; scene.palette?.sunStrength = 0
+        let camera = Camera(eye: SIMD3(0, 0, 90)), renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!); var pictures: [[Double]] = []
+        for strength in [0, 1] as [Float] {
+            scene.palette?.vignette = strength; try renderer.render(scene, camera: camera, width: 101, height: 81)
+            let picture = renderer.picture.contents().bindMemory(to: SIMD4<UInt8>.self, capacity: 101 * 81)
+            pictures.append((0..<101 * 81).map { let c = Double(picture[$0].x) / 255; return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) })
+        }
+        #expect(pictures[0][40 * 101 + 50] > 0.05); #expect(abs(pictures[0][40 * 101 + 50] - pictures[1][40 * 101 + 50]) < 0.005)
+        for (x, y) in [(20, 20), (80, 20), (20, 60), (80, 60), (50, 10)] {
+            let u = (Double(x) + 0.5) / 101, v = (Double(y) + 0.5) / 81, wanted = 0.5 + 0.5 * pow(16 * u * (1 - u) * v * (1 - v), 0.2)
+            #expect(abs(pictures[1][y * 101 + x] / pictures[0][y * 101 + x] - wanted) < 0.03)
+        }
     }
 
     @Test("What a formula reports is what the palette reads", arguments: ["Kleinian", "Mandelbulb"])

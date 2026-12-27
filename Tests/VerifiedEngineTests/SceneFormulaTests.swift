@@ -12,7 +12,7 @@ struct SceneFormulaTests {
         func files(_ folder: URL, _ kind: String) throws -> [URL] { try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == kind } }
         let kleinian = try FormulaFile(contentsOf: engine.appending(path: "Formulas/Kleinian.threshfx"))
         let formulas = SceneFile.formulas(try (files(engine.appending(path: "Formulas"), "threshfx") + files(app.appending(path: "Threshold/Examples/Formulas/DE"), "threshfx")).compactMap { try? FormulaFile(contentsOf: $0, helpers: [kleinian]) })
-        let scenes = try files(app.appending(path: "Threshold/Examples/Scenes"), "thresh").compactMap { try? SceneFile(data: Data(contentsOf: $0), formulas: formulas) }
+        let scenes = try files(app.appending(path: "Threshold/Examples/Scenes"), "thresh").compactMap { try? SceneFile(data: Data(contentsOf: $0), formulas: formulas, atmospheres: EngineTests.atmospheres, surfaces: EngineTests.surfaces) }
         var withControls = 0
         for file in scenes {
             #expect(SceneCompiler.pack(file.scene(with: [:])) == SceneCompiler.pack(file.scene))
@@ -31,11 +31,20 @@ struct SceneFormulaTests {
         func files(_ folder: URL) throws -> [URL] { try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) }
         let kleinian = try FormulaFile(contentsOf: engine.appending(path: "Formulas/Kleinian.threshfx"))
         let formulas = SceneFile.formulas(try (files(engine.appending(path: "Formulas")) + files(app.appending(path: "Threshold/Examples/Formulas/DE"))).compactMap { try? FormulaFile(contentsOf: $0, helpers: [kleinian]) })
-        let scenes = try (files(app.appending(path: "Threshold/Examples/Scenes")) + files(app.appending(path: "Threshold/Examples/Music Presets")) + files(engine.appending(path: "Scenes"))).compactMap { try? SceneFile(data: Data(contentsOf: $0), formulas: formulas) }
+        let scenes = try (files(app.appending(path: "Threshold/Examples/Scenes")) + files(app.appending(path: "Threshold/Examples/Music Presets")) + files(engine.appending(path: "Scenes"))).compactMap { try? SceneFile(data: Data(contentsOf: $0), formulas: formulas, atmospheres: EngineTests.atmospheres, surfaces: EngineTests.surfaces) }
         for name in ["Dancing Math", "Reap x2", "Clowning Around", "A Space Ring Odyssey", "Start", "Tuned", "Tunnel", "Mandala"] {
             let file = scenes.first { $0.name == name }
             #expect(file != nil, "\(name)"); #expect(file?.missing == [], "\(name)")
         }
+        // Rays went through surfaces where its formula jumps from one wedge to the next.
+        guard var file = scenes.first(where: { $0.name == "Clowning Around" }), case .formula(let formula) = file.scene.nodes[0].content else { return }
+        let renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!), side = 200; file.scene.atmospheres = []
+        func depths(step: Float, _ options: Renderer.Options) throws -> [Float] {
+            var careful = formula; careful.step = step; file.scene.nodes[0].content = .formula(careful); try renderer.render(file.scene, camera: file.camera, width: side, height: side, options: options)
+            return UnsafeBufferPointer(start: renderer.records.contents().bindMemory(to: Record.self, capacity: side * side), count: side * side).map { $0.owner == Record.nothing ? .infinity : $0.t }
+        }
+        let truth = try depths(step: 0.05, .init(sharesRays: false, castsShadows: false, steps: 20000)), usual = try depths(step: 1, .init(castsShadows: false))
+        let past = zip(usual, truth).count { $1.isFinite && $0 > 1.02 * $1 }; #expect(past < side * side / 200, "\(past) of \(side * side)")
     }
 
     @Test("A Mandelbox file is the app's recurrence, worked out here in double precision")

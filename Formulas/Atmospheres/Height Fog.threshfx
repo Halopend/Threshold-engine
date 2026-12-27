@@ -1,0 +1,12 @@
+{
+  "effect": {
+    "category": "Atmospheres",
+    "description": "Fog that pools below a height and thins above it.",
+    "entry": "Atmosphere_HeightFog",
+    "id": "threshold.atmosphere.heightFog",
+    "kind": "atmosphere",
+    "name": "Height Fog",
+    "source": "// @param 0 \"Height\" default=0 min=-3 max=3 step=0.01\n// @param 1 \"Falloff\" default=1.5 min=0.1 max=8 step=0.01\n// @param 2 \"Density\" default=0.6 min=0 max=2 step=0.01\n// @group \"Color\" color r=3 g=4 b=5\n// @param 3 \"Red\" default=0.08 min=0 max=1 step=0.005\n// @param 4 \"Green\" default=0.08 min=0 max=1 step=0.005\n// @param 5 \"Blue\" default=0.08 min=0 max=1 step=0.005\nfloat3 Atmosphere_HeightFog(AtmosphereInput input, FormulaParams fp) {\n    float distance = min(input.distance, 20.0f);\n    // Average height along the ray, sampled at a few points.\n    float amount = 0.0f;\n    for (int i = 1; i <= 6; ++i) {\n        float y = input.rayOrigin.y + input.rayDirection.y * distance * (float(i) / 6.0f);\n        amount += exp(-max(y - fp.params[0], 0.0f) * fp.params[1]);\n    }\n    float fog = 1.0f - exp(-amount / 6.0f * distance * fp.params[2] * 0.25f);\n    return mix(input.color, float3(fp.params[3], fp.params[4], fp.params[5]), saturate(fog));\n}"
+  },
+  "threshfx": 2
+}

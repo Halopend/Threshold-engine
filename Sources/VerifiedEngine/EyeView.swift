@@ -11,6 +11,9 @@ public struct EyeView: Sendable, Equatable {
     public var rows: [Float]
     /// The middle of the room kept clear. The same for both eyes, or each would see its edge elsewhere.
     public var viewer: SIMD3<Float>
+    /// Half the picture's width and height, one unit ahead, without what a headset leaves off to one side. So both eyes
+    /// darken the same directions with a vignette.
+    public var span = SIMD2<Float>(1, 1)
     /// Nothing further than this is drawn.
     public var far: Float
     /// How many of the scene's units one unit of the display's depth is.
@@ -33,22 +36,35 @@ public struct EyeView: Sendable, Equatable {
         let pixel = 2 * tan(camera.fieldOfView / 2) / Float(height)
         self.init(eye: camera.eye, right: right, up: simd_cross(right, forward), forward: forward,
                   columns: (0...width).map { (Float($0) - 0.5 * Float(width)) * pixel }, rows: (0...height).map { (0.5 * Float(height) - Float($0)) * pixel }, far: camera.far)
+        span = 0.5 * pixel * SIMD2(Float(width), Float(height))
     }
 
     /// A headset's view. `sceneFromEye` turns the eye's space (x right, y up, looking along -z) into the scene's and may
     /// also resize it. `viewer` is the head. `projection` need not be centred. `rates` says how the display spaces its pixels: they are drawn at the
-    /// size it stores them, so no pixel is made that is not kept. Without it they are even.
-    public init(sceneFromEye: simd_float4x4, projection: simd_float4x4, width: Int, height: Int, viewer: SIMD3<Float>? = nil, rates: (any MTLRasterizationRateMap)? = nil, layer: Int = 0, far: Float = 200) {
+    /// size it stores them, so no pixel is made that is not kept. Without it they are even. `pixel` is how many of the
+    /// display's pixels each drawn one covers, for a smaller picture that is enlarged afterwards. Such a picture may reach
+    /// a little past the display, for an upscaler that looks beyond the edge: the last spacing goes on there.
+    public init(sceneFromEye: simd_float4x4, projection: simd_float4x4, width: Int, height: Int, viewer: SIMD3<Float>? = nil, rates: (any MTLRasterizationRateMap)? = nil, layer: Int = 0, pixel: SIMD2<Float> = SIMD2(1, 1), far: Float = 200) {
         func axis(_ k: Int) -> SIMD3<Float> { let c = sceneFromEye[k]; return simd_normalize(SIMD3(c.x, c.y, c.z)) }
-        let screen = rates.map { SIMD2(Float($0.screenSize.width), Float($0.screenSize.height)) } ?? SIMD2(Float(width), Float(height))
+        let screen = rates.map { SIMD2(Float($0.screenSize.width), Float($0.screenSize.height)) } ?? pixel * SIMD2(Float(width), Float(height))
+        let end = rates.map { $0.physicalSize(layer: layer) }
         // Sideways and upwards, each on its own: a rate map spaces columns and rows separately.
-        func across(_ i: Int) -> Float { rates?.screenCoordinates(physicalCoordinates: MTLCoordinate2D(x: Float(i), y: 0), layer: layer).x ?? Float(i) }
-        func down(_ i: Int) -> Float { rates?.screenCoordinates(physicalCoordinates: MTLCoordinate2D(x: 0, y: Float(i)), layer: layer).y ?? Float(i) }
+        func along(_ p: Float, _ end: Int, _ place: (Float) -> Float) -> Float {
+            let e = Float(end); return p <= e ? place(p) : place(e) + (p - e) * (place(e) - place(e - 1))
+        }
+        func across(_ i: Int) -> Float {
+            let p = Float(i) * pixel.x; guard let rates, let end else { return p }
+            return along(p, end.width) { rates.screenCoordinates(physicalCoordinates: MTLCoordinate2D(x: $0, y: 0), layer: layer).x }
+        }
+        func down(_ i: Int) -> Float {
+            let p = Float(i) * pixel.y; guard let rates, let end else { return p }
+            return along(p, end.height) { rates.screenCoordinates(physicalCoordinates: MTLCoordinate2D(x: 0, y: $0), layer: layer).y }
+        }
         let at = sceneFromEye[3], ahead = sceneFromEye[2]
         self.init(eye: SIMD3(at.x, at.y, at.z), right: axis(0), up: axis(1), forward: -axis(2),
                   columns: (0...width).map { (2 * across($0) / screen.x - 1 + projection[2].x) / projection[0].x },
                   rows: (0...height).map { (1 - 2 * down($0) / screen.y + projection[2].y) / projection[1].y }, far: far)
-        unit = simd_length(SIMD3(ahead.x, ahead.y, ahead.z)); depths = SIMD2(projection[2].z, projection[3].z)
+        span = SIMD2(1 / projection[0].x, 1 / projection[1].y); unit = simd_length(SIMD3(ahead.x, ahead.y, ahead.z)); depths = SIMD2(projection[2].z, projection[3].z)
         if let viewer { self.viewer = viewer }
     }
 

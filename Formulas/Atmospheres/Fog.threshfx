@@ -1,0 +1,12 @@
+{
+  "effect": {
+    "category": "Atmospheres",
+    "description": "Far surfaces fade into one color. The background is that color.",
+    "entry": "Atmosphere_Fog",
+    "id": "threshold.atmosphere.fog",
+    "kind": "atmosphere",
+    "name": "Fog",
+    "source": "// @param 0 \"Density\" default=0.32 min=0 max=2 step=0.01\n// @group \"Color\" color r=1 g=2 b=3\n// @param 1 \"Red\" default=0.01 min=0 max=1 step=0.005\n// @param 2 \"Green\" default=0.015 min=0 max=1 step=0.005\n// @param 3 \"Blue\" default=0.02 min=0 max=1 step=0.005\nfloat3 Atmosphere_Fog(AtmosphereInput input, FormulaParams fp) {\n    if (fp.params[0] <= 1e-4f) return input.color;\n    // Clear up close: the fog only begins where the exponent falls below 0.\n    float seen = input.hit ? saturate(exp(1.5f - 2.0f * input.distance * fp.params[0])) : 0.0f;\n    return mix(float3(fp.params[1], fp.params[2], fp.params[3]), input.color, seen);\n}"
+  },
+  "threshfx": 2
+}

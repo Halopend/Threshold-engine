@@ -1,0 +1,12 @@
+{
+  "effect": {
+    "category": "Atmospheres",
+    "description": "Glows where rays took many steps: a soft halo hugging edges and grazed surfaces, warming as the step count climbs.",
+    "entry": "Atmosphere_IterationGlow",
+    "id": "threshold.atmosphere.iterationGlow",
+    "kind": "atmosphere",
+    "name": "Iteration Glow",
+    "source": "// @param 0 \"Intensity\" default=1.5 min=0 max=4 step=0.01\n// @param 1 \"Falloff\" default=1.5 min=0.5 max=8 step=0.05\n// @param 2 \"Halo Red\" default=0.45 min=0 max=1 step=0.01\n// @param 3 \"Halo Green\" default=0.75 min=0 max=1 step=0.01\n// @param 4 \"Halo Blue\" default=1 min=0 max=1 step=0.01\n// @param 5 \"Warm Red\" default=1 min=0 max=1 step=0.01\n// @param 6 \"Warm Green\" default=0.55 min=0 max=1 step=0.01\n// @param 7 \"Warm Blue\" default=0.2 min=0 max=1 step=0.01\nfloat3 Atmosphere_IterationGlow(AtmosphereInput input, FormulaParams fp) {\n    float s = saturate(input.steps);\n    // Halo: rises steeply only where the march crept (Falloff sharpens it).\n    float halo = pow(s, fp.params[1]);\n    // Warm tint: the classic (steps / maxSteps)².\n    float warm = s * s;\n    float3 haloColor = float3(fp.params[2], fp.params[3], fp.params[4]);\n    float3 warmColor = float3(fp.params[5], fp.params[6], fp.params[7]);\n    return input.color + fp.params[0] * (haloColor * halo + warmColor * warm * 0.6f);\n}"
+  },
+  "threshfx": 2
+}

@@ -1,0 +1,12 @@
+{
+  "effect": {
+    "category": "Surface Effects",
+    "description": "The scene's own shading in flat bands, without highlights.",
+    "entry": "Surface_CelShading",
+    "id": "threshold.surface.celShading",
+    "kind": "surface",
+    "name": "Cel Shading",
+    "source": "// The scene's own shading in flat bands, without highlights.\n// @shadows\n// @param 0 \"Levels\" default=4 min=2 max=12 step=1\nfloat3 Surface_CelShading(SurfaceInput input, FormulaParams fp) {\n    float levels = max(fp.params[0], 2.0f);\n    float spot = max(dot(input.spotDirection, input.normal), 0.0f) * pow(max(input.spotAttenuation, 1e-6f), -1.5f) * 0.25f * input.lighting.lightIntensity;\n    float sun = max(dot(input.sunDirection, input.normal), 0.0f) * input.lighting.sunDiffuseScale;\n    float2 bands = floor(saturate(float2(spot, sun)) * levels) / max(levels - 1.0f, 1.0f) * float2(input.spotShadow, input.sunShadow);\n    float3 warm = 1.0f + clamp(input.lighting.spotWarmth, -1.0f, 1.0f) * float3(0.25f, 0.0f, -0.45f);\n    return input.baseColor * (bands.x * warm + bands.y + input.openness * (0.15f + 0.1f * (0.5f * input.normal.y + 0.5f)));\n}\n"
+  },
+  "threshfx": 2
+}

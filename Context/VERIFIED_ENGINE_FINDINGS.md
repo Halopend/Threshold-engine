@@ -770,3 +770,87 @@ Whole frames, both eyes, fastest of 10, alternating. "Changed" is pixels more th
 | Start | **70.3** | 73.2 | 18.5 |
 
 *Start* was a little faster on the Mac and is a little slower here. It ran once, so that may be noise.
+
+### Fog and glow as files (2026-12-26)
+
+Both were compared at 1024 x 1024 on the development Mac, whole scenes with shadows, fastest of 12.
+
+- **Fog from a file is the fog that was built in:** no colour differs by more than 1 of 255 in *A Space Ring Odyssey*, and *Syncope* is the same to the byte. It takes the same time, 2.65 against 2.69 ms.
+- **Glow costs its scene what counting costs:** *Crystal Palace* 6.14 to 6.83 ms, *Blooming Blue* 6.12 to 7.24, *Flowers* 8.16 to 11.34. A block of rays has to stop earlier, and *Flowers* is close to surfaces everywhere.
+- **Against the app,** *Flowers* has a mean brightness of 165.8 to the app's 170.0. Without glow it had 105.7. Deep blues stay more saturated, because the glow is graded with the rest.
+- **A ray that grazes and escapes must not stop counting.** It did at first, and halos hung loose beside the edge with a dark gap. Tiles were not the cause: with and without shared rays the pictures were alike. *Flowers* did not change by this.
+- **For a ray that lands, counting has to stop at a touch.** Counting down to this engine's finer hits made *Flowers* far too bright, 205.9: finer pixels take more steps along the same surface.
+
+### Surface effects as files (2026-12-26)
+
+- **The app's five files compile as they are:** Metallic, Night Windows, Simple, Stained Facets and Tide Atlas. *Simple* was worked out again on the CPU for a turned and resized ball, and matches to 3 of 255.
+- **Until now such scenes were drawn wrong without saying so.** *Dancing Math*, *Press Play* and *Reap x2*, among others, opened as whole but without their surface effect or atmosphere. A scene now lists either as missing if its file is not given.
+- **Against the app,** Metallic has the same hues in the same places in *Dancing Math* and *Press Play*. The pictures still differ a lot, 104 and 63 of 255 on average: this engine finds finer relief, and a mirror shows every bit of it. *Dancing Math* looks noisy for that reason.
+- **Not compared:** Iteration Glow, which counts steps, and the two engines do not take the same ones.
+
+### The app's other fractals and its transforms, live (2026-12-26)
+
+Compared with the app at 768 x 768 on the development Mac. Differences are the mean of all colours, of 255.
+
+- **Shapes agree** once the app marches to a fine hit (`coneMarchStrength=0`): *Forward*, *Fun Lab*, *Dancing Math*, *Menger Sponge*, *Start*. At its usual setting the app stops several pixels early, so the same scenes look smoother and fatter there.
+- **Glow on surfaces was too weak.** A ray stopped counting for good at the first place it nearly touched, which cut wide dark bands along the creases of *Flowers*. Only the steps that nearly touch are left out now, at the app's hit distance. *Flowers* went from a difference of 90 to 25, with a brightness of 192 to the app's 191, and 195 at twice the resolution.
+- **A surface also blooms by the glow its ray gathered,** as in the app.
+- **The app lights some Kleinian faces that point away from the light.** In *Skeleton Accordian* and *Crystal Palace* large faces are brighter there. Planes fitted through this engine's hits agree with its own normals, not with that light.
+- **A formula that jumps** says where, and rays stop there. *Clowning Around* has no holes at the app's view.
+
+### Solids, Sphere Projection, Bounding Shape (2026-12-26)
+
+Against the app at 500 x 500, with its finest hits. Mean difference of 255: *Syncope* 6.6, *Goop Again* 8.8, *Disguise* 6.8, *Spirit Ball* 0.02.
+
+- **The app's Mandelbox is drawn towards a ball in every pass** without counting how much that stretches. The surface is kept where the app has it, and the step counts the stretch.
+- **Glow has to be added after saturation and contrast, as in the app.** Added before, *Box* and *Pastel* came out white. Both engines take about as many steps there, 23 and 25, so the count was not the cause: a strong glow goes far past white, where the app's vibrance turns the colours around, and saturating it first ends somewhere else. An atmosphere file can now ask for it with `// @graded`. *Box* went from a difference of 70 to 34, and to 26 at 1400 pixels, *Pastel* from 69 to 24. *Flowers* has 29, where it had 25.
+- **Which steps count as touching** depends on distance alone now. A fixed part of 0.0005 of the shape's units left out far too many steps in a scene that is zoomed in.
+- **Reading a formula's source every frame** cost most of the time spent on the CPU in a debug build. It is read once now.
+
+### What porting the app's effects cost (2026-12-26)
+
+`engine-demo scenes` at 1024 x 1024 with shadows and shared rays, on the development Mac, before the port (243307f7) and after it (61464f13), commit by commit.
+
+| Scene | Before | After | Why |
+|---|---|---|---|
+| *Start* | 10.9 ms | 16.5 | A test for Sphere Projection inside every pass of the Mandelbox. Now asked once, outside the loop: 10.9 again, and the same picture to the last depth |
+| *Tunnel* | 9.8 | 13.4 | It has glow now, so its rays count how close they pass |
+| *Tuned* | 11.2 | 13.2 | Glow as well |
+| *Clowning Around* | 9.3 | 11.5 | Rays stop where its formula jumps, which closed its holes |
+| *Dancing Math* | 8.9 | 10.0 | Its surface effect is drawn now |
+| *A Space Ring Odyssey*, *Mandala*, *Syncope* | | | Within 5% |
+
+- **A test on a live value inside a formula's loop is not free,** even when it always says no: a third of the frame here. Ask it once and let the compiler make two loops.
+
+### Clowning Around passed through its own surfaces (2026-12-26)
+
+Rays at the usual step against rays at a twentieth of it, 1024 x 1024 from the scene's own view, without glow. "Past" is more than 2% further than the careful ray.
+
+| | Past | Frame |
+|---|---|---|
+| As it was | 45.9% | 11.1 ms |
+| Every ray alone | 45.7% | 11.9 |
+| Half steps | 31.9% | 16.4 |
+| Its inversion's bend carried | 44.2% | 11.5 |
+| And the edge between two wedges looked across | 0.08% | 15.8 |
+
+- **The formula has its transforms written into it,** with their stretch and not their bend, and with a kaleidoscope that jumps at each wedge's edge without saying so. The laws for both were here already: `limited_inversion` and `look_across`.
+- **Shorter steps are no cure for a jump.** Neither the grid of distances nor shared rays had a part in it. Sharing only makes the misses blocky.
+- **A surface can stand in the cut itself.** It takes its color from the side it belongs to, and its direction from the cut.
+
+### Why Dancing Math looked different (2026-12-26)
+
+Steps, glow, normals and lights drawn as plain colors in both engines, 640 x 640.
+
+- **The app always adds a glow of its own,** `(0.07, 0.11, 0.2) * glow²`, by the Glow slider's value even while Glow is off. That value is 3.2 in this scene. With it at 0, the light and shadow of the two differ by 15 instead of 40 of 255.
+- **`input.steps` counted this engine's finer last steps too,** which made Iteration Glow about three times what the app shows. Without them the counts are alike: 123 and 134 of 255 on average.
+- **The app's cone marching rubs out the windows and carvings.** At strength 0 its shapes are the same as here.
+
+### The app's last 12 transforms (2026-12-26)
+
+Each alone on the app's Menger sponge at 640 x 640, beside the app's own engine. All 12 show the same shape. The mean difference is 2.6 to 10 of 255, mostly from the app stopping rays early, and 17 for Helical Repeat, where the app's picture is covered in specks at the layers' edges and this one is not.
+
+- **4D Rotate needed no code.** It is an inversion and a mirror (`turn4_eq`). Möbius steps without a limit on their stretch come with it.
+- **Tube Fold is Sphere Fold** across an axis, and calls it.
+- **Two steps are a guess in one place,** where the proven one would stop every ray and draw a thin false line: Ring Wrap near its axis, and Mandelbulb Step near its own. Both are the app's rule there.
+- **Not taken:** powers of Mandelbulb Step that are not whole, and a Mandelbox or Mandelbulb Step in a group after other transforms, whose starting point is the group's.
