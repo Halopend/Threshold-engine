@@ -564,7 +564,7 @@ struct EngineTests {
         #expect(throws: FormulaFile.Problem.self) { try SurfaceFile(data: Data(loop.utf8)) }
     }
 
-    static let atmospheres: [AtmosphereFile] = ["Fog", "Glow", "Iteration Glow", "Depth Tint", "Height Fog"].map { try! AtmosphereFile(contentsOf: engine.appending(path: "Formulas/Atmospheres/\($0).threshfx")) }
+    static let atmospheres: [AtmosphereFile] = ["Fog", "Glow", "Iteration Glow", "Depth Tint", "Height Fog", "Surface Haze"].map { try! AtmosphereFile(contentsOf: engine.appending(path: "Formulas/Atmospheres/\($0).threshfx")) }
 
     /// One of the app's own shape: two in a row, a value of its own, and nothing it may not do.
     @Test("Atmospheres stack in order, cost the shape no compile, and only a glow makes rays count what they pass")

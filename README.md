@@ -35,7 +35,7 @@ On Vision Pro or in its simulator: open `Sources/engine-viewer/Vision/EngineVisi
 | `Standing.swift` | How a room stands in a scene, and hands that move it |
 | `Renderer.swift` | Pipelines by source, buffers, one frame |
 | `Formulas/` | The app's built-in fractals as files. Generated: run `Scripts/export_builtin_formulas.py` after changing one |
-| `Formulas/Atmospheres/` | Fog and glow, written by hand, and two of the app's own atmospheres |
+| `Formulas/Atmospheres/` | Fog and glow, written by hand, and four of the app's own atmospheres |
 | `Formulas/Surfaces/` | Cel shading, written by hand |
 | `engine-viewer/` | A Mac window for development. Temporary and not shipped, so its text is not translated |
 | `engine-viewer/Shared/` | What the Mac and headset viewers both show: frames a second and frame time (`FrameMeter.swift`) |
