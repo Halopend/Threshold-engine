@@ -877,4 +877,4 @@ Mirrors that meet on a line through the viewer's head, so that both eyes see one
 - **It is the same picture as folding at every step.** In motion, 15 mm and 2 degrees a frame with a tilt, at most 0.05% of hits differ, and the eyes agree as well as without mirrors. Nothing is kept from frame to frame.
 - **Lights are not mirrored,** so the slices are lit from different sides.
 - **The light's map is not made:** its rays are straight, and mirrors that follow a head would have it made again for every frame.
-- **The line need not go through the viewer.** Mirrors may stay in place while the viewer walks off. Room cleared around the viewer is then cleared in every image too. Not timed yet.
+- **The line need not go through the viewer.** Mirrors may stay in place while the viewer walks off. Room cleared around the viewer is then cleared in every image too. At half size, 0.3 and 1 units off the line, Dancing Math costs 45 to 49% more than without mirrors, and the other scenes between 59% less and 21% more, mostly by what comes into view.
