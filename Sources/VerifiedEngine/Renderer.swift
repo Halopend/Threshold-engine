@@ -348,7 +348,8 @@ public final class Renderer {
 
     /// Adds the last picture of one eye to a render pass that has a depth attachment, at `corner` of its target and in `layer`.
     /// The pass must not have a rate map: the picture already has the display's own pixels, so each goes to its place as it is.
-    public func show(eye i: Int, view: EyeView, corner: SIMD2<Float> = .zero, layer: Int = 0, color: MTLPixelFormat, depth: MTLPixelFormat, in encoder: MTLRenderCommandEncoder) throws {
+    /// `storesRoots` writes the square root of linear light, for an upscaler that wants evenly seen steps in a target of floats.
+    public func show(eye i: Int, view: EyeView, corner: SIMD2<Float> = .zero, layer: Int = 0, storesRoots: Bool = false, color: MTLPixelFormat, depth: MTLPixelFormat, in encoder: MTLRenderCommandEncoder) throws {
         let format = [color.rawValue, depth.rawValue]
         if shownPipelines[format] == nil {
             let about = MTLRenderPipelineDescriptor(); about.vertexFunction = lookLibrary.makeFunction(name: "corner"); about.fragmentFunction = lookLibrary.makeFunction(name: "shown")
@@ -358,7 +359,7 @@ public final class Renderer {
         var frame = Frame(), layer = UInt32(layer), corner = corner, depths = SIMD2(view.depths.x, view.depths.y * view.unit)
         frame.size = SIMD2(UInt32(view.width), UInt32(view.height)); frame.right = SIMD4(view.right, 0); frame.up = SIMD4(view.up, 0); frame.forward = SIMD4(view.forward, 0)
         // A target that encodes sRGB itself, or keeps linear light, wants the colours back in linear light.
-        var decodes: UInt32 = [.bgra8Unorm_srgb, .rgba8Unorm_srgb, .rgba16Float].contains(color) ? 1 : 0
+        var decodes: UInt32 = storesRoots ? 2 : [.bgra8Unorm_srgb, .rgba8Unorm_srgb, .rgba16Float].contains(color) ? 1 : 0
         let isMerged = !view.shownColumns.isEmpty, shown = isMerged ? SIMD2(view.shownColumns.count, view.shownRows.count) : SIMD2(view.width, view.height)
         var merged = isMerged ? SIMD2(UInt32(shown.x), UInt32(shown.y)) : .zero; let places = isMerged ? view.shownColumns + view.shownRows : [0]
         encoder.setFragmentBuffer(device.makeBuffer(bytes: places, length: places.count * 4, options: .storageModeShared), offset: 0, index: 9); encoder.setFragmentBytes(&merged, length: 8, index: 10)

@@ -1087,6 +1087,21 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
         }
     }
 
+    @Test("A smaller picture for a headset looks where the display does, and a little past its edge")
+    func fewerPixels() throws {
+        let h = headset(), full = h.views[0], pixel = SIMD2<Float>(1.6, 1.45), size = SIMD2(Int((Float(full.width) / pixel.x).rounded(.up)) + 2, Int((Float(full.height) / pixel.y).rounded(.up)) + 2)
+        let small = EyeView(sceneFromEye: h.eyes[0], projection: h.projections[0], width: size.x, height: size.y, rates: h.map, pixel: pixel)
+        #expect(EyeView(sceneFromEye: h.eyes[0], projection: h.projections[0], width: full.width, height: full.height, rates: h.map, pixel: SIMD2(1, 1)) == full)
+        for (mine, all, step) in [(small.columns, full.columns, pixel.x), (small.rows, full.rows, pixel.y)] {
+            for (i, edge) in mine.enumerated() {
+                let p = Float(i) * step, k = min(Int(p), all.count - 2)   // the last spacing goes on past the end
+                #expect(abs(edge - (all[k] + (p - Float(k)) * (all[k + 1] - all[k]))) < 2e-3, "\(i)")
+            }
+            let way: Float = mine[1] > mine[0] ? 1 : -1; #expect(zip(mine, mine.dropFirst()).allSatisfy { way * ($1 - $0) > 0 })
+        }
+        #expect(small.span == full.span)
+    }
+
     @Test("With uneven pixels, sharing rays leaves the picture alone, and two eyes together are each eye alone")
     func unevenSharing() throws {
         renderer.keepsFrames = false

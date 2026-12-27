@@ -594,7 +594,7 @@ What lies between the eye and a surface is an **atmosphere**: a `.threshfx` file
 
 ### Eyes and headsets
 
-An `EyeView` is an eye and the directions of the edges of its columns and rows of pixels. A flat camera spaces them evenly, and a headset's come from its own rate map, so the engine draws exactly the pixels the display stores. `Standing` says how a room stands in a scene, and how hands move it.
+An `EyeView` is an eye and the directions of the edges of its columns and rows of pixels. A flat camera spaces them evenly, and a headset's come from its own rate map, so the engine draws exactly the pixels the display stores. `Standing` says how a room stands in a scene, and how hands move it. `pixel` makes a smaller picture for someone else to enlarge: each drawn pixel covers that many of the display's, along the same rate map.
 
 ### Limits the proofs do not cover
 
