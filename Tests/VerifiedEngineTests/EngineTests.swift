@@ -539,6 +539,17 @@ struct EngineTests {
         scene.clearing!.radius = 1; let compiles = renderer.geometryCompiles; _ = try draw(scene); #expect(renderer.geometryCompiles == compiles)
     }
 
+    /// Inside a fractal the distance is nearly zero everywhere, and what little it changes points anywhere.
+    @Test("The wall of a cleared room, cut through solid shape, faces the viewer")
+    func clearedWall() throws {
+        let source = "float DE_T_Dist(float3 p, FormulaParams fp, float3x3 rot, int n) { return max(length(p) - 6.0f, 0.0f) + 0.0005f * (1.0f + sin(400.0f * p.x) * sin(400.0f * p.y)); }"
+        let file = try FormulaFile(data: Data("{\"threshfx\":2,\"effect\":{\"kind\":\"fractal\",\"id\":\"t\",\"name\":\"T\",\"entry\":\"DE_T\",\"source\":\"\(source)\"}}".utf8))
+        let scene = Scene(nodes: [Node(.formula(file.formula(container: 8)))], clearing: Clearing(radius: 2, fade: 0.2)), wall = try draw(scene, .init(hitSize: 0.2))
+        #expect(wall.allSatisfy { $0.owner == 0 && $0.t < 2.3 })
+        let least = wall.indices.map { simd_dot(SIMD3<Double>(unpacked(wall[$0].normal)), -ray($0 % size.0, $0 / size.0)) }.min()!
+        #expect(least > 0.95, "\(least)")
+    }
+
     static let surfaces: [SurfaceFile] = ((try? FileManager.default.contentsOfDirectory(at: app.appending(path: "Threshold/Examples/Formulas/Surface"), includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "threshfx" }.map { try! SurfaceFile(contentsOf: $0) }
 
     @Test("A surface file sees the point in the shape's own space, its colour is the app's, and all of the app's compile", .enabled(if: hasApp))
