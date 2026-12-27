@@ -5,7 +5,7 @@ enum ShaderLibrary {
     static let common = """
     #include <metal_stdlib>
     using namespace metal;
-    struct Frame { float4 eye, viewer, right, up, forward, light, lightRight, lightUp, marched, clearing; float reach, far; uint2 size; uint lightCells; float step; uint shadows; float hitSize; uint steps, passes; float corners, unit; float4 spot, grid, bounds, edge; float countedSteps; };
+    struct Frame { float4 eye, viewer, right, up, forward, light, lightRight, lightUp, marched, clearing; float reach, far; uint2 size; uint lightCells; float step; uint shadows; float hitSize; uint steps, passes; float corners, unit; float4 spot, grid, bounds, edge; float countedSteps, nearnessFade; };
     // How far `p` is outside a solid of this radius around the middle: a ball at 0, a cube at 1 and what lies between, then a
     // tetrahedron, an octahedron at 4, an icosahedron and a dodecahedron. Flat faces are the furthest of their planes, so no
     // step of it goes too far. (Clear.to_face)
@@ -827,6 +827,10 @@ enum ShaderLibrary {
     #if PASSING
     constant float kNear = 0.04f, kPixels = 3.0f;
     #endif
+    #if PASSING
+    // How much of what is this far off still counts, as if seen through a fog that begins a little way out.
+    static float seen(float t, constant Frame& f) { return min(exp(1.5f - 2.0f * t * f.nearnessFade), 1.0f); }
+    #endif
     #if PASSING && SHARED != 1
     #define NEARNESS(USUAL, GAP) max(USUAL, kNear * f.unit + (GAP))
     #else
@@ -860,7 +864,7 @@ enum ShaderLibrary {
             passing += min(e - gap, f.far - t) / e;
     #else
             const float touch = max(0.0008f * t + 0.0005f * f.unit, kPixels * look.pixel / float(pass.block) * t);
-            passing += (e - gap) / e * max(kNear - e / f.unit, 0.0f) * min(e / touch, 1.0f);
+            passing += (e - gap) / e * max(kNear - e / f.unit, 0.0f) * min(e / touch, 1.0f) * seen(t, f);
     #endif
     #endif
             t += e - gap;
@@ -970,7 +974,7 @@ enum ShaderLibrary {
                         landed = true; break;
                     }
     #if PASSING
-                    const float near = 0.0008f * t, touch = max(near + 0.0005f * f.unit, kPixels * pixel * t), counted = max(kNear - e / f.unit, 0.0f);
+                    const float near = 0.0008f * t, touch = max(near + 0.0005f * f.unit, kPixels * pixel * t), counted = max(kNear - e / f.unit, 0.0f) * seen(t, f);
                     last = counted * clamp(1.5f * e / max(near, 1e-9f) - 1.0f, 0.0f, 1.0f); over = e - touching;
                     passing += counted * min(e / touch, 1.0f); before += last; step = min(e / touch, 1.0f); taken += step * min((f.far - t) / e, 1.0f);
     #endif

@@ -24,6 +24,8 @@ public struct Frame {
     var bounds = SIMD4<Float>(), edge = SIMD4<Float>()
     /// How many steps an atmosphere that asks for them reads as 1.
     var countedSteps: Float = 100
+    /// What a scene's nearness fades by with distance.
+    var nearnessFade: Float = 0
 }
 
 /// What the geometry pass leaves for the look pass, one per pixel.
@@ -231,7 +233,7 @@ public final class Renderer {
         let sideways = abs(scene.light.y) < 0.9 ? SIMD3<Float>(0, 1, 0) : SIMD3(1, 0, 0), lightRight = simd_normalize(simd_cross(sideways, scene.light))
         shared.lightRight = SIMD4(lightRight, 0); shared.lightUp = SIMD4(simd_cross(scene.light, lightRight), 0)
         shared.marched = SceneCompiler.marchedBounds(scene, strategy: options.strategy, isExact: options.isExact)
-        shared.shadows = options.castsShadows ? 1 : 0; shared.hitSize = options.hitSize; shared.steps = UInt32(options.steps); shared.countedSteps = Float(max(options.countedSteps, 1))
+        shared.shadows = options.castsShadows ? 1 : 0; shared.hitSize = options.hitSize; shared.steps = UInt32(options.steps); shared.countedSteps = Float(max(options.countedSteps, 1)); shared.nearnessFade = max(scene.nearnessFade, 0)
         if let p = scene.palette { shared.passes = p.gathers || surface?.readsOrbit == true ? UInt32(max(p.passes, 1)) : 0; shared.corners = p.corners > 0 ? 1 : 0; shared.unit = p.unit; if p.softShadows { shared.shadows = 0; shared.spot = SIMD4(p.spot, options.castsShadows ? 1 : 2) }
             if let surface { if !surface.readsOpenness { shared.corners = 0 }; if !surface.readsShadows { shared.shadows = 0; shared.spot.w = 0 } } }
         if scene.palette == nil, let first = scene.nodes.first { shared.unit = first.placement.scale }

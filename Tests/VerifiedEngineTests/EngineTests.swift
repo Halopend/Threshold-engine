@@ -613,6 +613,20 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
         #expect(throws: FormulaFile.Problem.self) { try AtmosphereFile(contentsOf: Self.engine.appending(path: "Formulas/Kleinian.threshfx")) }
     }
 
+    @Test("A glow can fade with distance: a value, not another program, and nothing that is hit moves")
+    func fadingNearness() throws {
+        var scene = Scene(nodes: [Node(.formula(.mandelbox()), placement: Placement(scale: 0.3))]); scene.sky = .zero; scene.atmospheres = [Self.atmospheres[1].atmosphere([0: 2])]
+        let camera = Camera(eye: SIMD3(0, 0, 3.2)), renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!), side = 256
+        func draw(_ fade: Float) throws -> (light: Int, hits: [Float]) {
+            scene.nearnessFade = fade; try renderer.render(scene, camera: camera, width: side, height: side, options: Renderer.Options(castsShadows: false))
+            return (UnsafeBufferPointer(start: renderer.picture.contents().assumingMemoryBound(to: SIMD4<UInt8>.self), count: side * side).reduce(0) { $0 + Int($1.x) },
+                    UnsafeBufferPointer(start: renderer.records.contents().assumingMemoryBound(to: Record.self), count: side * side).map(\.t))
+        }
+        let whole = try draw(0), compiles = renderer.geometryCompiles, near = try draw(0.1), faded = try draw(3)
+        #expect(near.light == whole.light, "clear up close"); #expect(faded.hits == whole.hits && renderer.geometryCompiles == compiles)
+        scene.atmospheres = []; let none = try draw(0); #expect(faded.light - none.light < (whole.light - none.light) / 2)
+    }
+
     /// The count is a look, so a block may make it for its rays. What it may not do is move what they hit.
     @Test("Blocks of rays can count the glow for their rays: the same hits, and nearly the same glow")
     func sharedGlow() throws {
