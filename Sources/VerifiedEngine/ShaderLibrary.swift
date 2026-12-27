@@ -895,8 +895,16 @@ enum ShaderLibrary {
     }
     static float3 slope(float3 p, float e, constant Frame& f, constant Arena& a) {
         int o; float tear; const float2 k = float2(1, -1);
-        return normalize(k.xyy * marchAll(p + k.xyy * e, f, a, o, tear) + k.yyx * marchAll(p + k.yyx * e, f, a, o, tear)
-                       + k.yxy * marchAll(p + k.yxy * e, f, a, o, tear) + k.xxx * marchAll(p + k.xxx * e, f, a, o, tear));
+        float3 g = k.xyy * marchAll(p + k.xyy * e, f, a, o, tear) + k.yyx * marchAll(p + k.yyx * e, f, a, o, tear)
+                 + k.yxy * marchAll(p + k.yxy * e, f, a, o, tear) + k.xxx * marchAll(p + k.xxx * e, f, a, o, tear);
+        // The wall of the cleared room, cut through solid shape, is where the soft edge only just reaches zero: the distance
+        // hardly changes there, so what slope it has is noise. What is missing of it comes from the wall, which faces the viewer.
+        if (kClears && f.clearing.w > 0.001f) {
+            const float3 v = p - f.viewer.xyz; const float fade = f.clearing.z, r = f.clearing.x, shape = f.clearing.y, wall = solidEdge(v, r, shape);
+            const float on = saturate((fade - wall) / max(0.2f * fade, 4.0f * e)); g /= 4.0f * e * f.step;
+            if (on > 0) g -= on * (1.0f - saturate(length(g))) * normalize(float3(solidEdge(v + float3(e, 0, 0), r, shape), solidEdge(v + float3(0, e, 0), r, shape), solidEdge(v + float3(0, 0, e), r, shape)) - wall + 1e-12f);
+        }
+        return normalize(g);
     }
     // How far from the eye the clearing changes anything. `viewer.w` is how far the eye is from the viewer's own middle.
     static float clearedReach(constant Frame& f) { return f.clearing.x * (f.clearing.y > 0 ? 1.7320509f : 1.0f) + 2.0f * f.clearing.z + f.viewer.w; }
