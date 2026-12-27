@@ -806,3 +806,18 @@ Against the app at 500 x 500, with its finest hits. Mean difference of 255: *Syn
 - **Glow has to be added after saturation and contrast, as in the app.** Added before, *Box* and *Pastel* came out white. Both engines take about as many steps there, 23 and 25, so the count was not the cause: a strong glow goes far past white, where the app's vibrance turns the colours around, and saturating it first ends somewhere else. An atmosphere file can now ask for it with `// @graded`. *Box* went from a difference of 70 to 34, and to 26 at 1400 pixels, *Pastel* from 69 to 24. *Flowers* has 29, where it had 25.
 - **Which steps count as touching** depends on distance alone now. A fixed part of 0.0005 of the shape's units left out far too many steps in a scene that is zoomed in.
 - **Reading a formula's source every frame** cost most of the time spent on the CPU in a debug build. It is read once now.
+
+### What porting the app's effects cost (2026-12-26)
+
+`engine-demo scenes` at 1024 x 1024 with shadows and shared rays, on the development Mac, before the port (243307f7) and after it (61464f13), commit by commit.
+
+| Scene | Before | After | Why |
+|---|---|---|---|
+| *Start* | 10.9 ms | 16.5 | A test for Sphere Projection inside every pass of the Mandelbox. Now asked once, outside the loop: 10.9 again, and the same picture to the last depth |
+| *Tunnel* | 9.8 | 13.4 | It has glow now, so its rays count how close they pass |
+| *Tuned* | 11.2 | 13.2 | Glow as well |
+| *Clowning Around* | 9.3 | 11.5 | Rays stop where its formula jumps, which closed its holes |
+| *Dancing Math* | 8.9 | 10.0 | Its surface effect is drawn now |
+| *A Space Ring Odyssey*, *Mandala*, *Syncope* | | | Within 5% |
+
+- **A test on a live value inside a formula's loop is not free,** even when it always says no: a third of the frame here. Ask it once and let the compiler make two loops.
