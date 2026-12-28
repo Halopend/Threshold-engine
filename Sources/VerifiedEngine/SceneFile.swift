@@ -238,7 +238,7 @@ public struct SceneFile: Sendable {
     }
 
     /// Scenes are gzipped, or plain JSON. Foundation unpacks what is between gzip's header and its 8-byte end.
-    private static func unpacked(_ data: Data) throws -> Data {
+    static func unpacked(_ data: Data) throws -> Data {
         let bytes = [UInt8](data)
         guard bytes.count > 18, bytes[0] == 0x1f, bytes[1] == 0x8b else { return data }
         var at = 10; let flags = bytes[3]

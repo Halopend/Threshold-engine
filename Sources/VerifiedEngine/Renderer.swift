@@ -118,10 +118,22 @@ public final class Renderer {
         about.width = n; about.height = n; about.depth = n; about.usage = [.shaderRead, .shaderWrite]; about.storageMode = .private; return device.makeTexture(descriptor: about)!
     }()
 
-    public init(device: MTLDevice) throws {
-        self.device = device
+    /// Compiled beforehand, by source. What it does not know is compiled here.
+    private let precompiled: @Sendable (String) -> MTLLibrary?
+    private func library(_ source: String) throws -> MTLLibrary { try precompiled(source) ?? device.makeLibrary(source: source, options: nil) }
+
+    /// The source of every program that drawing `scene` takes, for an app that compiles them beforehand.
+    public static func sources(for scene: Scene, options: Options = Options()) -> [String] {
+        let options = fitting(options, scene)
+        return [ShaderLibrary.look(nil, []), SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing).geometrySource,
+                ShaderLibrary.look(surface(scene), scene.atmospheres)]
+    }
+
+    /// - Parameter precompiled: a library for exactly this source, if there is one.
+    public init(device: MTLDevice, precompiled: @escaping @Sendable (String) -> MTLLibrary? = { _ in nil }) throws {
+        self.device = device; self.precompiled = precompiled
         queue = device.makeCommandQueue()!
-        let library = try device.makeLibrary(source: ShaderLibrary.look(nil, []), options: nil)
+        let own = ShaderLibrary.look(nil, []), library = try precompiled(own) ?? device.makeLibrary(source: own, options: nil)
         let look = Built(looks: [[]: try device.makeComputePipelineState(function: library.makeFunction(name: "look")!)])
         built.withLock { $0 = look }
         showPipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "show")!)
@@ -164,7 +176,7 @@ public final class Renderer {
         if let known { return known }; if let failure { throw failure }
         let start = ContinuousClock.now
         let library: MTLLibrary
-        do { library = try device.makeLibrary(source: source, options: nil) } catch { built.withLock { $0.failures[source] = error }; throw error }
+        do { library = try self.library(source) } catch { built.withLock { $0.failures[source] = error }; throw error }
         func pipeline(_ name: String) throws -> MTLComputePipelineState { try device.makeComputePipelineState(function: library.makeFunction(name: name)!) }
         let made = Program(blocks: try pipeline("blocks"), lightBlocks: try pipeline("lightBlocks"), geometry: try pipeline("geometry"), nearby: compiled.marchesNearby ? try pipeline("nearby") : nil, orbits: compiled.gathers ? try pipeline("orbits") : nil, bake: compiled.gathers ? try pipeline("bake") : nil)
         let seconds = (ContinuousClock.now - start) / .seconds(1)
@@ -182,7 +194,7 @@ public final class Renderer {
         let key = Self.lookKey(scene), (known, failure) = built.withLock { ($0.looks[key], $0.failures[Self.name(key)]) }
         if let known { return known }; if let failure { throw failure }
         do {
-            let library = try device.makeLibrary(source: ShaderLibrary.look(Self.surface(scene), scene.atmospheres), options: nil), made = try device.makeComputePipelineState(function: library.makeFunction(name: "look")!)
+            let library = try library(ShaderLibrary.look(Self.surface(scene), scene.atmospheres)), made = try device.makeComputePipelineState(function: library.makeFunction(name: "look")!)
             built.withLock { $0.looks[key] = made }; return made
         } catch { built.withLock { $0.failures[Self.name(key)] = error }; throw error }
     }
