@@ -825,7 +825,7 @@ Against the app at 500 x 500, with its finest hits. Mean difference of 255: *Syn
 
 ### Clowning Around passed through its own surfaces (2026-12-26)
 
-> **Undone on 2026-12-28.** Passing through is the look of this scene, made by the app's own renderer and its steps. The app draws it there, and its formula file is no longer kept here.
+> **Undone on 2026-12-28.** Passing through is the look of this scene, made by the app's own renderer and its steps. A formula that says how its rays step, and brings its own shading direction, now gets those steps here: its own start, hit size and step count, stops at the exact ring edges along the ray, no shared rays, and shadows from the formula instead of the grid. The picture is then the app's. The formula lives in the scene's file, not here.
 
 Rays at the usual step against rays at a twentieth of it, 1024 x 1024 from the scene's own view, without glow. "Past" is more than 2% further than the careful ray.
 

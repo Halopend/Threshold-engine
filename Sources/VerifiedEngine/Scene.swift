@@ -157,6 +157,23 @@ public struct Formula: Sendable {
     public var orbit: String?
     /// `static float <tear>(float3 p)`: how far the nearest place is where its distance jumps, so that a step can stop there. (step_to_cut)
     public var tear: String?
+    /// How its rays step, for a formula whose look is made by the steps themselves: rays that slip through its cuts, say. Each
+    /// ray then goes by itself. Only for a shape that stands alone and has no transforms.
+    public struct Steps: Sendable {
+        /// Where a ray begins. Then how near counts as a hit: so much, and so much more with each unit of distance, or this
+        /// share of the distance if that is more. A ray that has not landed after `count` steps draws nothing.
+        public var start: Float, floor: Float, slope: Float, cone: Float, count: Int
+        public init(start: Float = 0.05, floor: Float = 0.0005, slope: Float = 0.0008, cone: Float = 0, count: Int = 100) {
+            self.start = start; self.floor = floor; self.slope = slope; self.cone = cone; self.count = count
+        }
+    }
+    public var steps: Steps?
+    /// `static float <crossing>(float3 p, float3 d)`: how far along a ray the next place is where its distance jumps.
+    public var crossing: String?
+    /// `static float3 <facing>(float3 p, constant float* v, float t)`: the direction it is shaded by, `t` along a ray. For one with steps.
+    public var facing: String?
+    /// The distance in fewer passes, with the arguments of `function`: for soft shadows. For one with steps.
+    public var fewer: String?
     public init(function: String, source: String, values: [Float], container: Float, guarantee: Guarantee = .estimated, isCut: Bool = false, step: Float = 1, prelude: String = "", orbit: String? = nil, tear: String? = nil) {
         self.orbit = orbit; self.tear = tear
         self.function = function; self.source = source; self.values = values; self.container = container; self.guarantee = guarantee
