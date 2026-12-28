@@ -7,7 +7,7 @@ import simd
 /// a headset, can be set side by side. It draws both eyes without showing them, one frame straight after another. Every
 /// scene pulses a little, as with music, so no frame can be kept.
 enum SpeedTest {
-    static let scenes = ["Dancing Math", "Reap x2", "Clowning Around", "A Space Ring Odyssey", "Start", "Tuned", "Tunnel", "Mandala"]
+    static let scenes = ["Dancing Math", "Reap x2", "A Space Ring Odyssey", "Start", "Tuned", "Tunnel", "Mandala"]
     /// Pixels of one eye: what a Vision Pro asked for, but evenly spread.
     static let size = SIMD2(2048, 1984)
     /// Two eyes have this long at 90 frames a second.

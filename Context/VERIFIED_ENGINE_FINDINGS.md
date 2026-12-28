@@ -825,6 +825,8 @@ Against the app at 500 x 500, with its finest hits. Mean difference of 255: *Syn
 
 ### Clowning Around passed through its own surfaces (2026-12-26)
 
+> **Undone on 2026-12-28.** Passing through is the look of this scene, made by the app's own renderer and its steps. The app draws it there, and its formula file is no longer kept here.
+
 Rays at the usual step against rays at a twentieth of it, 1024 x 1024 from the scene's own view, without glow. "Past" is more than 2% further than the careful ray.
 
 | | Past | Frame |
