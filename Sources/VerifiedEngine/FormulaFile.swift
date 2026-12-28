@@ -33,6 +33,10 @@ public struct FormulaFile: Sendable, Identifiable {
     public var notes: [String]
     /// Whether it says that its distance jumps at the edge of every scale step. Rays stop there.
     let tears: Bool
+    /// How its rays step, if it says so. Its look may depend on it.
+    let steps: Formula.Steps?
+    /// Whether it brings the direction it is shaded by.
+    let faces: Bool
     /// The function a distance comes from, in the file's own source.
     let entry: String, source: String
     private let function: String, program: String
@@ -55,16 +59,19 @@ public struct FormulaFile: Sendable, Identifiable {
             if !needed.contains(where: { $0.entry == helper.entry }) { needed.append(helper) }
         }
         source = (needed.map(\.source) + [text]).joined(separator: "\n")
-        notes = [("THRESHOLD_CUSTOM_NORMAL_GRADIENT", "It brings its own shading direction. This engine measures the direction instead.")].filter { text.contains("#define " + $0.0) }.map(\.1)
+        faces = text.contains("#define THRESHOLD_CUSTOM_NORMAL_GRADIENT")
+        // Many files say how to march, only to be quick. One that also brings the direction it is shaded by was made to look as those steps leave it.
+        steps = !faces ? nil : (body.marchProfile ?? body.shaderContract?.marchProfile).map { let near = $0.hitThresholdScale ?? 1; return Formula.Steps(start: $0.startDistance ?? 0.05, floor: 0.0005 * near, slope: 0.0008 * near) }
+        notes = faces && steps == nil ? ["It brings its own shading direction. This engine measures the direction instead."] : []
         tears = text.contains("#define THRESHOLD_CUSTOM_RADIAL_REPEAT")
-        (function, program) = Self.program(source, entry: self.entry, gathers: gathers, tears: tears)
+        (function, program) = Self.program(source, entry: self.entry, gathers: gathers, tears: tears, faces: faces)
         parameters = body.parameters(declaredIn: text); designations = EffectBody.designations(in: text)
     }
 
     public init(contentsOf url: URL, helpers: [FormulaFile] = []) throws { try self.init(data: Data(contentsOf: url), helpers: helpers) }
 
     /// The name of its function in the engine, and the source of that function. Made once: a scene asks for its formula every frame.
-    private static func program(_ source: String, entry: String, gathers: Bool, tears: Bool) -> (String, String) {
+    private static func program(_ source: String, entry: String, gathers: Bool, tears: Bool, faces: Bool) -> (String, String) {
         // Named after its source, so two files never clash and the same file is compiled once.
         let name = "formula_" + EffectBody.hash(entry + source)
         return (name, """
@@ -77,6 +84,30 @@ public struct FormulaFile: Sendable, Identifiable {
             const float2 rings = THRESHOLD_CUSTOM_RADIAL_REPEAT; if (rings.x <= 0) return 1e9f;
             const float r = length(p), o = floor(log(max(r, 1e-10f)) / rings.x - rings.y) + rings.y;
             return max(min(r - exp(o * rings.x), exp((o + 1.0f) * rings.x) - r), 0.0f);
+        }
+        // The next of them along a ray, also where a long step would go into one and out again.
+        static float \(name)_crossing(float3 p, float3 d) {
+            const float2 rings = THRESHOLD_CUSTOM_RADIAL_REPEAT; if (rings.x <= 0) return 1e9f;
+            const float r = length(p), o = floor(log(max(r, 1e-10f)) / rings.x - rings.y) + rings.y, inner = exp(o * rings.x), outer = exp((o + 1.0f) * rings.x);
+            const float b = dot(p, d); const float3 side = cross(p, d); const float past = dot(side, side), within = inner * inner - past;
+            const bool enters = b < 0 && within > 0; const float root = sqrt(max(enters ? within : outer * outer - past, 0.0f));
+            return max((enters ? -root : root) - b, 0.0f);
+        }
+        """ : "")
+        \(faces ? """
+        static float \(name)_fewer(float3 p, constant float* v) {
+            FormulaParams fp; for (int i = 0; i < 16; ++i) fp.params[i] = v[i + 1];
+            fp.rotMatrix1 = float3x3(float3(v[17], v[18], v[19]), float3(v[20], v[21], v[22]), float3(v[23], v[24], v[25]));
+            fp.rotMatrix2 = float3x3(1.0f); fp.rotationFlags = v[26] > 0 ? 1u : 0u;
+            return \(entry)_Dist(p, fp, fp.rotMatrix1, max(int(v[0]) * 2 / 5, 3));
+        }
+        static float3 \(name)_facing(float3 p, constant float* v, float t) {
+            FormulaParams fp; for (int i = 0; i < 16; ++i) fp.params[i] = v[i + 1];
+            fp.rotMatrix1 = float3x3(float3(v[17], v[18], v[19]), float3(v[20], v[21], v[22]), float3(v[23], v[24], v[25]));
+            fp.rotMatrix2 = float3x3(1.0f); fp.rotationFlags = v[26] > 0 ? 1u : 0u;
+            // The app asks with fewer passes, and tells the distance with all of them.
+            const float3 q = abs(p); const float e = max(0.0005f * t, max(0.0001f, 2.4e-7f * max(q.x, max(q.y, q.z))));
+            return THRESHOLD_CUSTOM_NORMAL_GRADIENT(p, fp, max(int(v[0]) * 2 / 5, 3), e, \(entry)_Dist(p, fp, fp.rotMatrix1, int(v[0])));
         }
         """ : "")
         }
@@ -114,8 +145,10 @@ public struct FormulaFile: Sendable, Identifiable {
         for p in parameters { slots[p.index] = values[p.index] ?? p.initial }
         for (index, value) in values where slots.indices.contains(index) { slots[index] = value }
         let m = simd_float3x3(turn ?? simd_quatf(angle: 0, axis: SIMD3(0, 1, 0)))
-        return Formula(function: function, source: program, values: [Float(iterations ?? self.iterations)] + slots + (0..<3).flatMap { [m[$0].x, m[$0].y, m[$0].z] } + [turn == nil ? 0 : 1],
+        var made = Formula(function: function, source: program, values: [Float(iterations ?? self.iterations)] + slots + (0..<3).flatMap { [m[$0].x, m[$0].y, m[$0].z] } + [turn == nil ? 0 : 1],
         container: container, isCut: true, step: step, prelude: Self.support, orbit: gathers ? function + "_orbit" : nil, tear: tears ? "\(function)_file::\(function)_edge" : nil)
+        made.steps = steps; if tears { made.crossing = "\(function)_file::\(function)_crossing" }; if faces { made.facing = "\(function)_file::\(function)_facing"; made.fewer = "\(function)_file::\(function)_fewer" }
+        return made
     }
 
     /// What the format promises a formula: its parameters, and the helpers every formula could call.
@@ -177,12 +210,13 @@ public struct FormulaFile: Sendable, Identifiable {
 
 /// What every kind of `.threshfx` file holds. Both versions of the format, and the same object inside a scene.
 struct EffectBody: Decodable {
-    struct Contract: Decodable { var version: Int?, dependencies: [String]? }
+    struct Contract: Decodable { var version: Int?, dependencies: [String]?, marchProfile: March? }
+    struct March: Decodable { var startDistance: Float?, hitThresholdScale: Float? }
     struct Param: Decodable { var index: Int, name: String, `default`: Float, min: Float, max: Float, step: Float?, isBool: Bool?, isHidden: Bool? }
     // On a line of its own: in one list with optional ones, a debug build does not compile.
     var id: String, name: String
     var kind: String?, author: String?, source: String?, metalSource: String?
-    var entry: String?, functionStem: String?, abi: Int?, shaderContract: Contract?, dependencies: [String]?
+    var entry: String?, functionStem: String?, abi: Int?, shaderContract: Contract?, dependencies: [String]?, marchProfile: March?
     var params: [Param]?, defaultIterations: Int?
 }
 

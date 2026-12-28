@@ -29,6 +29,8 @@ public struct Frame {
     var countedSteps: Float = 100
     /// What a scene's nearness fades by with distance.
     var nearnessFade: Float = 0
+    /// For a formula that says how its rays step: the start, then how near is a hit: at least, more by distance, and as a share of it.
+    var stepping = SIMD4<Float>()
 }
 
 /// What the geometry pass leaves for the look pass, one per pixel.
@@ -167,8 +169,11 @@ public final class Renderer {
     /// is what an atmosphere asks for steps or nearness: a solved ray takes no steps, and would glow nowhere. The light's map is made
     /// of straight rays, and mirrors that move with the viewer would have it made again for every frame.
     private static func fitting(_ options: Options, _ scene: Scene) -> Options {
+        var options = options
+        // Rays that share a step would all land where one of them does. A coarse grid knows nothing of the cuts they pass through.
+        if let (_, steps) = SceneCompiler.steps(scene) { options.sharesRays = false; options.sharesPassing = false; options.bakesShade = false; options.steps = max(steps.count, 1) }
         guard scene.bounds != nil || scene.readsPassing || scene.mirrors != nil else { return options }
-        var options = options; options.strategy = .marched; options.isExact = false; if scene.mirrors != nil { options.sharesShadows = false }; return options
+        options.strategy = .marched; options.isExact = false; if scene.mirrors != nil { options.sharesShadows = false }; return options
     }
 
     private func program(_ compiled: CompiledScene) throws -> Program {
@@ -252,6 +257,7 @@ public final class Renderer {
         shared.shadows = options.castsShadows ? 1 : 0; shared.hitSize = options.hitSize; shared.steps = UInt32(options.steps); shared.countedSteps = Float(max(options.countedSteps, 1)); shared.nearnessFade = max(scene.nearnessFade, 0)
         if let p = scene.palette { shared.passes = p.gathers || surface?.readsOrbit == true ? UInt32(max(p.passes, 1)) : 0; shared.corners = p.corners > 0 ? 1 : 0; shared.unit = p.unit; if p.softShadows { shared.shadows = 0; shared.spot = SIMD4(p.spot, options.castsShadows ? 1 : 2) }
             if let surface { if !surface.readsOpenness { shared.corners = 0 }; if !surface.readsShadows { shared.shadows = 0; shared.spot.w = 0 } } }
+        if let (_, s) = SceneCompiler.steps(scene) { shared.stepping = SIMD4(s.start, s.floor, s.slope, s.cone) }
         if scene.palette == nil, let first = scene.nodes.first { shared.unit = first.placement.scale }
         if let c = scene.clearing { shared.clearing = SIMD4(c.radius, min(max(c.squareness, 0), 6), max(c.fade, 1e-4), min(max(c.strength, 0), 1)); let reach = shared.clearing.x * (shared.clearing.y > 0 ? Float(3).squareRoot() : 1) + 2 * shared.clearing.z; shared.reach = reach * reach }
         if options.bakesShade, let p = scene.palette, let viewer = views.first?.viewer, shared.corners > 0 || shared.spot.w == 1 { shared.grid = Self.grid(around: viewer, in: Self.behind(scene.mirrors, SceneCompiler.marchedBounds(scene, strategy: .marched)), unit: p.unit) }

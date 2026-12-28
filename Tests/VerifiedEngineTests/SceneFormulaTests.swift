@@ -32,19 +32,39 @@ struct SceneFormulaTests {
         let kleinian = try FormulaFile(contentsOf: engine.appending(path: "Formulas/Kleinian.threshfx"))
         let formulas = SceneFile.formulas(try (files(engine.appending(path: "Formulas")) + files(app.appending(path: "Threshold/Examples/Formulas/DE"))).compactMap { try? FormulaFile(contentsOf: $0, helpers: [kleinian]) })
         let scenes = try (files(app.appending(path: "Threshold/Examples/Scenes")) + files(app.appending(path: "Threshold/Examples/Music Presets")) + files(engine.appending(path: "Scenes"))).compactMap { try? SceneFile(data: Data(contentsOf: $0), formulas: formulas, atmospheres: EngineTests.atmospheres, surfaces: EngineTests.surfaces) }
-        for name in ["Dancing Math", "Reap x2", "Clowning Around", "A Space Ring Odyssey", "Start", "Tuned", "Tunnel", "Mandala"] {
+        for name in ["Dancing Math", "Reap x2", "A Space Ring Odyssey", "Start", "Tuned", "Tunnel", "Mandala"] {
             let file = scenes.first { $0.name == name }
             #expect(file != nil, "\(name)"); #expect(file?.missing == [], "\(name)")
         }
-        // Rays went through surfaces where its formula jumps from one wedge to the next.
-        guard var file = scenes.first(where: { $0.name == "Clowning Around" }), case .formula(let formula) = file.scene.nodes[0].content else { return }
-        let renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!), side = 200; file.scene.atmospheres = []
-        func depths(step: Float, _ options: Renderer.Options) throws -> [Float] {
-            var careful = formula; careful.step = step; file.scene.nodes[0].content = .formula(careful); try renderer.render(file.scene, camera: file.camera, width: side, height: side, options: options)
-            return UnsafeBufferPointer(start: renderer.records.contents().bindMemory(to: Record.self, capacity: side * side), count: side * side).map { $0.owner == Record.nothing ? .infinity : $0.t }
+    }
+
+    @Test("A formula that says how its rays step, and which way it faces, is drawn that way")
+    func ownSteps() throws {
+        func file(_ march: String) throws -> FormulaFile {
+            let source = """
+            #define THRESHOLD_CUSTOM_RADIAL_REPEAT float2(0.7f, 0.0f)
+            float DE_Ball_Dist(float3 p, FormulaParams fp, float3x3 r, int n) { return length(p) - 1.0f; }
+            #define THRESHOLD_CUSTOM_NORMAL_GRADIENT ballFaces
+            float3 ballFaces(float3 p, FormulaParams fp, int n, float e, float d) { return float3(0, 1, 0); }
+            """
+            let effect: [String: Any] = ["kind": "fractal", "id": "ball", "name": "Ball", "entry": "DE_Ball", "source": source]
+            var body = effect; if !march.isEmpty { body["marchProfile"] = ["startDistance": 0.05, "hitThresholdScale": 1] }
+            return try FormulaFile(data: JSONSerialization.data(withJSONObject: ["threshfx": 2, "effect": body]))
         }
-        let truth = try depths(step: 0.05, .init(sharesRays: false, castsShadows: false, steps: 20000)), usual = try depths(step: 1, .init(castsShadows: false))
-        let past = zip(usual, truth).count { $1.isFinite && $0 > 1.02 * $1 }; #expect(past < side * side / 200, "\(past) of \(side * side)")
+        let renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!), side = 64, camera = Camera(eye: SIMD3(0, 0, 3)), middle = side * side / 2 + side / 2
+        func record(_ scene: Scene) throws -> Record { try renderer.render(scene, camera: camera, width: side, height: side); return renderer.records.contents().load(fromByteOffset: middle * MemoryLayout<Record>.stride, as: Record.self) }
+        let stepped = try file("own"), plain = try file("")
+        #expect(stepped.steps != nil && stepped.notes.isEmpty); #expect(plain.steps == nil && plain.notes.count == 1)
+        var shape = stepped.formula(); let own = Scene(nodes: [Node(.formula(shape))]), usual = try record(Scene(nodes: [Node(.formula(plain.formula()))])), hit = try record(own)
+        #expect(abs(hit.t - 2) < 0.01 && abs(usual.t - 2) < 0.01); #expect(hit.normal != usual.normal, "it faces the way the file says")
+        #expect(SceneCompiler.compile(own).geometrySource.contains("#define STEPPED 1")); #expect(!SceneCompiler.compile(Scene(nodes: [Node(.formula(plain.formula()))])).geometrySource.contains("#define STEPPED 1"))
+        // Two steps end at a jump on the way, and the ray has not landed.
+        shape.steps?.count = 2; #expect(try record(Scene(nodes: [Node(.formula(shape))])).owner == Record.nothing)
+        // Not with something that bends space before it, and also behind mirrors and with a palette.
+        shape.steps?.count = 100; var bent = Node(.formula(shape)); bent.transforms = [Transform(.projection(radius: 1), amount: 0)]
+        #expect(!SceneCompiler.compile(Scene(nodes: [bent])).geometrySource.contains("#define STEPPED 1"))
+        var mirrored = own; mirrored.palette = Palette(); mirrored.mirrors = Mirrors(centre: .zero, axis: SIMD3(0, 0, 1), start: SIMD3(1, 0, 0), count: 6)
+        #expect(abs(try record(mirrored).t - 2) < 0.01)
     }
 
     @Test("A Mandelbox file is the app's recurrence, worked out here in double precision")

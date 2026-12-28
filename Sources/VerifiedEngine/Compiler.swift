@@ -100,8 +100,25 @@ public enum SceneCompiler {
             if !isSolved { rest += march.dropFirst(before.count) }
             next += words
         }
-        let count = max(next, 1)
+        let count = max(next, 1), stepped = steps(scene)
+        // Only the first node is there, and its words are the first.
+        let own = stepped.map { f, _ in """
+        // How far the next jump of the distance is, and the direction the formula says it faces.
+        static float nextJump(float3 p, float3 d, constant Arena& a) { constant float* w = \(numbers); \(f.crossing.map { "const float3 way = placed(float4(d, 0), w); return \($0)(placed(float4(p, 1), w), normalize(way)) * w[12];" } ?? "(void)w; return 1e9f;") }
+        \(f.facing.map { """
+        #define FACES 1
+        static float3 facing(float3 p, float t, constant Arena& a) {
+            constant float* w = \(numbers); const float3 g = \($0)(placed(float4(p, 1), w), w + \(placedWords), t / w[12]);
+            return normalize(g.x * float3(w[0], w[1], w[2]) + g.y * float3(w[4], w[5], w[6]) + g.z * float3(w[8], w[9], w[10]));
+        }
+        """ } ?? "")
+        \(f.fewer.map { """
+        #define FEWER 1
+        static float fewerPasses(float3 p, constant Frame& f, constant Arena& a) { const bool clearing = kClears; FORMULA(\($0), \(numbers), \(f.isCut)) return e; }
+        """ } ?? "")
+        """ } ?? ""
         let source = """
+        #define STEPPED \(stepped == nil ? 0 : 1)
         #define PASSING \(scene.readsPassing ? 1 : 0)
         #define SHARED \(shares)
         #define BEHIND_MIRRORS \(scene.mirrors == nil ? 0 : 1)
@@ -141,10 +158,17 @@ public enum SceneCompiler {
         constant bool kMarches = \(!rest.isEmpty), kFolds = \(!bent.isEmpty);
         static void solveFolded(float3 o, float3 d, float from, float limit, constant Arena& a, thread SolvedHit& best, thread int& owner) {
         \(bentHits)}
+        \(own)
         \(ShaderLibrary.geometryPasses)
         \(scene.palette == nil ? "" : ShaderLibrary.orbits(orbits, alongside))
         """
         return CompiledScene(geometrySource: source, layout: layout, wordCount: count, hasMarchedNodes: hasMarched, marchesNearby: scene.clearing != nil && !bent.isEmpty, gathers: scene.palette != nil, countsPassing: scene.readsPassing, blockWords: shares > 0 ? 2 : 1)
+    }
+
+    /// The formula that says how rays step, where it can: it stands alone, and nothing bends space before it.
+    static func steps(_ scene: Scene) -> (Formula, Formula.Steps)? {
+        guard scene.nodes.count == 1, scene.nodes[0].transforms.isEmpty, case .formula(let f) = scene.nodes[0].content, let steps = f.steps else { return nil }
+        return (f, steps)
     }
 
     /// What a palette colours by, at a point of node `index`. A repeat's level is in the hit record already.

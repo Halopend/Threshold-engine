@@ -5,7 +5,7 @@ enum ShaderLibrary {
     static let common = """
     #include <metal_stdlib>
     using namespace metal;
-    struct Frame { float4 eye, viewer, right, up, forward, light, lightRight, lightUp, marched, clearing; float reach, far; uint2 size; uint lightCells; float step; uint shadows; float hitSize; uint steps, passes; float corners, unit; float4 spot, grid, bounds, edge, mirrorsAt, mirrorA, mirrorB; float countedSteps, nearnessFade; };
+    struct Frame { float4 eye, viewer, right, up, forward, light, lightRight, lightUp, marched, clearing; float reach, far; uint2 size; uint lightCells; float step; uint shadows; float hitSize; uint steps, passes; float corners, unit; float4 spot, grid, bounds, edge, mirrorsAt, mirrorA, mirrorB; float countedSteps, nearnessFade; float4 stepping; };
     // How far `p` is outside a solid of this radius around the middle: a ball at 0, a cube at 1 and what lies between, then a
     // tetrahedron, an octahedron at 4, an icosahedron and a dodecahedron. Flat faces are the furthest of their planes, so no
     // step of it goes too far. (Clear.to_face)
@@ -842,10 +842,12 @@ enum ShaderLibrary {
     #define ALONG(M, O, D, T) along(M, O, D, T, f)
     #define PIECE(M) Piece M; M.end = -1.0f;
     #define SEEN(P) mirrored(P, f)
+    #define WAY(M, D) M.way
     #else
     #define ALONG(M, O, D, T) ((O) + (T) * (D))
     #define PIECE(M)
     #define SEEN(P) (P)
+    #define WAY(M, D) (D)
     #endif
     struct Pass { uint block, parent; };
     // For an atmosphere that asks how close a ray passed to surfaces: each step nearer than this, in the shape's own size,
@@ -1002,9 +1004,16 @@ enum ShaderLibrary {
             // `nearby` it made every marched shape a third to a half slower.
             if (kMarches && !landed) {
                 const float stop = min(hit.t, f.far); int who = -1; PIECE(piece)
+    #if STEPPED
+                t = max(t, f.stepping.x); float before_e = 0, came = 0;
+    #endif
                 for (int i = 0; i < int(f.steps) && t < stop; ++i) {
                     float tear = 1e9f, e = marchRest(ALONG(piece, eye, rd, t), f, a, who, tear);
+    #if STEPPED
+                    const float cone = f.stepping.w * t, near_e = f.stepping.y + f.stepping.z * t, touching = max(near_e, cone);
+    #else
                     const float touching = f.hitSize * pixel * t * f.step;
+    #endif
                     if (e < touching) {
     #if PASSING
                         const float spare = (touching - e) / (over + touching - e); before -= last * spare; taken -= step * spare;
@@ -1016,9 +1025,23 @@ enum ShaderLibrary {
                     last = counted * clamp(1.5f * e / max(near, 1e-9f) - 1.0f, 0.0f, 1.0f); over = e - touching;
                     passing += counted * min(e / touch, 1.0f); before += last; step = min(e / touch, 1.0f); taken += step * min((f.far - t) / e, 1.0f);
     #endif
+    #if STEPPED
+                    // On the way to a wide hit the steps shorten, so that none passes through it. Then to the next jump, and just across.
+                    const float move = cone < near_e || (came > 0 && e >= before_e) ? e : min(e, 2.0f * e - 1.8f * touching);
+                    const float jump = nextJump(ALONG(piece, eye, rd, t), WAY(piece, rd), a); before_e = e;
+                    if (move >= jump) { t += jump; t += 2e-6f * max(t, length(eye)); came = 0; } else { t += move; came = move; }
+    #else
                     t += kTears ? min(e, tear + 0.25f * pixel * t + 1e-5f) : e;   // to the tear, and just across (step_to_cut)
+    #endif
                 }
-                if (landed) { hit.t = t; owner = who; hit.normal = slope(eye + t * rd, 0.5f * pixel * t, f, a); }
+                if (landed) {
+                    hit.t = t; owner = who; const float3 at = eye + t * rd;
+    #if FACES && !BEHIND_MIRRORS
+                    // Not at the wall of the cleared room, which the formula knows nothing of.
+                    if (!kClears || f.clearing.w < 0.001f || solidEdge(at - f.viewer.xyz, f.clearing.x, f.clearing.y) > f.clearing.z + 0.15f) hit.normal = facing(at, t, a); else
+    #endif
+                    hit.normal = slope(at, 0.5f * pixel * t, f, a);
+                }
             }
         }
         Record r = { -1.0f, 0, kNothing, 0 };
@@ -1062,6 +1085,11 @@ enum ShaderLibrary {
         const float3 q = (p - f.grid.xyz) / f.grid.w; if (any(abs(q) > 0.98f)) return anyDistance(p, f, a);
         constexpr sampler smoothly(filter::linear, address::clamp_to_edge); return grid.sample(smoothly, 0.5f * q + 0.5f).x * f.grid.w;
     }
+    #if FEWER
+    #define SHADE(P) fewerPasses(SEEN(P), f, a)
+    #else
+    #define SHADE(P) softDistance(P, f, a, grid)
+    #endif
     static float3 orbitAt(float3 p, uint node, int passes, constant Frame& f, constant Arena& a) {
         switch (node) {
     \(cases)    default: return float3(1, 0.5f, 0.5f);
@@ -1084,7 +1112,7 @@ enum ShaderLibrary {
         if (f.spot.w > 0) for (int l = 0; l < 2; ++l) {
             const float3 way = l == 0 ? f.light.xyz : normalize(f.spot.xyz - p); if (dot(way, n) <= 0) continue;
             float t = 0.08f, last = 1e9f, s = f.spot.w > 1.5f ? 0.35f : 1.0f;
-            if (s == 1.0f) { for (int k = 0; k < 3 && t <= 4.0f && s > 0.2f; ++k) { const float h = softDistance(p + t * f.unit * way, f, a, grid) / f.unit; s = min(s, 10.0f * h / t); t += max(h >= 0.8f * last ? 1.5f * h : h, 0.15f); last = h; } s = max(saturate(s), 0.2f); }
+            if (s == 1.0f) { for (int k = 0; k < 3 && t <= 4.0f && s > 0.2f; ++k) { const float h = SHADE(p + t * f.unit * way) / f.unit; s = min(s, 10.0f * h / t); t += max(h >= 0.8f * last ? 1.5f * h : h, 0.15f); last = h; } s = max(saturate(s), 0.2f); }
             shade[l] = s;
         }
         out[i] = { half4(half3(o), half(saturate(open))), half2(shade), half2(0) };
