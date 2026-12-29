@@ -112,13 +112,14 @@ public struct FormulaFile: Sendable, Identifiable {
         """ : "")
         }
         \(EffectBody.undefining(source))
-        static float \(name)(float3 p, constant float* v) {
+        static float \(name)(float3 p, constant float* v, int passes) {
             formula_support::FormulaParams fp;
             for (int i = 0; i < 16; ++i) fp.params[i] = v[i + 1];
             fp.rotMatrix1 = float3x3(float3(v[17], v[18], v[19]), float3(v[20], v[21], v[22]), float3(v[23], v[24], v[25]));
             fp.rotMatrix2 = float3x3(1.0f); fp.rotationFlags = v[26] > 0 ? 1u : 0u;
-            return \(name)_file::\(entry)_Dist(p, fp, fp.rotMatrix1, int(v[0]));
+            return \(name)_file::\(entry)_Dist(p, fp, fp.rotMatrix1, passes);
         }
+        static float \(name)(float3 p, constant float* v) { return \(name)(p, v, int(v[0])); }
         \(gathers ? """
         static float3 \(name)_orbit(float3 p, constant float* v, int passes) {
             formula_support::FormulaParams fp; for (int i = 0; i < 16; ++i) fp.params[i] = v[i + 1];
@@ -147,7 +148,7 @@ public struct FormulaFile: Sendable, Identifiable {
         let m = simd_float3x3(turn ?? simd_quatf(angle: 0, axis: SIMD3(0, 1, 0)))
         var made = Formula(function: function, source: program, values: [Float(iterations ?? self.iterations)] + slots + (0..<3).flatMap { [m[$0].x, m[$0].y, m[$0].z] } + [turn == nil ? 0 : 1],
         container: container, isCut: true, step: step, prelude: Self.support, orbit: gathers ? function + "_orbit" : nil, tear: tears ? "\(function)_file::\(function)_edge" : nil)
-        made.steps = steps; if tears { made.crossing = "\(function)_file::\(function)_crossing" }; if faces { made.facing = "\(function)_file::\(function)_facing"; made.fewer = "\(function)_file::\(function)_fewer" }
+        made.count = 0; made.steps = steps; if tears { made.crossing = "\(function)_file::\(function)_crossing" }; if faces { made.facing = "\(function)_file::\(function)_facing"; made.fewer = "\(function)_file::\(function)_fewer" }
         return made
     }
 

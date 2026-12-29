@@ -25,12 +25,20 @@ public enum Strategy: Sendable { case solved, marched }
 public enum SceneCompiler {
     /// - Parameter isLocked: compile the values in as well. Faster to draw, but any change of a value compiles.
     /// - Parameter sharesPassing: blocks of rays count how close they pass as well, for a scene whose atmospheres ask that and not for steps.
+    /// - Parameter fixesPasses: write each formula's number of passes into the program, so that its loop is written out. A
+    ///   change of that number then compiles; every other value stays a value.
     /// - Parameter isExact: solve every repeat that can be, for exact edges. Marching is two to four times faster for repeats on
     ///   polytopes, but for cubes on the corners of cubes, and for solid repeats behind mirrors and similarities.
-    public static func compile(_ scene: Scene, strategy: Strategy = .solved, isExact: Bool = false, isLocked: Bool = false, sharesPassing: Bool = false) -> CompiledScene {
+    public static func compile(_ scene: Scene, strategy: Strategy = .solved, isExact: Bool = false, isLocked: Bool = false, sharesPassing: Bool = false, fixesPasses: Bool = false) -> CompiledScene {
         let numbers = isLocked ? "kLocked" : "a.v", shares = scene.readsSteps ? 2 : sharesPassing && scene.readsPassing ? 1 : 0
         var layout: [NodeID: Range<Int>] = [:], next = 0
         var functions: [String: String] = [:], preludes: [String] = [], solve = "", occlude = "", march = "", blocks = "", rest = "", bent = "", bentHits = "", hasMarched = false, tears = false, orbits = "", alongside = ""
+        // A formula's function, or one that hands it the number of passes its values hold now. Named after the other, so it sorts after it.
+        func function(_ f: Formula) -> String {
+            guard fixesPasses, let at = f.count, at < f.values.count, f.values[at] >= 0, f.values[at] < 1e6 else { return f.function }
+            let name = "\(f.function)_\(Int(f.values[at]))"
+            functions[name] = "static float \(name)(float3 p, constant float* v) { return \(f.function)(p, v, \(Int(f.values[at]))); }"; return name
+        }
         for (index, node) in scene.nodes.enumerated() {
             let words = pack(node).count
             layout[node.id] = next..<(next + words)
@@ -39,12 +47,15 @@ public enum SceneCompiler {
             if !node.transforms.isEmpty {
                 // Words: a placement as for a formula, each transform's own, then the shape's, unplaced.
                 hasMarched = true; tears = tears || node.transforms.contains { $0.map.tears }
-                var at = next + placedWords, maps = "", bends = "", rest: String?
+                var at = next + placedWords, maps = "", bends = "", rest: String?, read: [String: Int] = [:]
                 for t in node.transforms.merged { let m = t.map.packed(amount: t.amount)
-                    if isSolved { bends += "m = \(m.function.replacingOccurrences(of: "map", with: "bend"))(m, \(numbers) + \(at)); " }
+                    // A transform with the numbers of an earlier one reads that one's words: the passes of a group are
+                    // read once. Its own words stay in the arena, so nothing moves when they come to differ.
+                    let key = m.function + m.words.map { "\($0.bitPattern)" }.joined(separator: " "), from = read[key, default: at]; read[key] = from
+                    if isSolved { bends += "m = \(m.function.replacingOccurrences(of: "map", with: "bend").replacingOccurrences(of: "Whole", with: ""))(m, \(numbers) + \(from)); " }
                     // The first tear is looked across. Any after it only stop the step.
                     let isFirst = t.map.looksAcross && rest == nil, name = isFirst ? m.function.replacingOccurrences(of: "<false>", with: "") : m.function
-                    let call = "m = \(name)(m, \(numbers) + \(at)\(isFirst ? ", x" : t.map.usesStart ? ", from" : "")); "
+                    let call = "m = \(name)(m, \(numbers) + \(from)\(isFirst ? ", x" : t.map.usesStart ? ", from" : "")); "
                     if let r = rest { rest = r + call } else { maps += call; if isFirst { rest = "" } }
                     at += m.words.count
                 }
@@ -59,7 +70,7 @@ public enum SceneCompiler {
                     }
                 case .solid(let s): shape = "solidDistance<\(s.normals.count)>(m.p, \(numbers) + \(at))"
                 case .formula(let f):
-                    functions[f.function] = f.source; shape = "\(f.function)(m.p, \(numbers) + \(at))"
+                    functions[f.function] = f.source; shape = "\(function(f))(m.p, \(numbers) + \(at))"
                     if let tear = f.tear { tears = true; let call = "tearAt(m, \(tear)(m.p)); "; if let r = rest { rest = r + call } else { maps += call } }
                     if !f.prelude.isEmpty, !preludes.contains(f.prelude) { preludes.append(f.prelude) }
                 }
@@ -94,7 +105,7 @@ public enum SceneCompiler {
             case .formula(let f):
                 functions[f.function] = f.source; hasMarched = true; tears = tears || f.tear != nil
                 if !f.prelude.isEmpty, !preludes.contains(f.prelude) { preludes.append(f.prelude) }
-                march += "    { const int level = 0; FORMULA(\(f.function), \(v), \(f.isCut)) \(f.tear.map { "tear = min(tear, \($0)(q) * w[12]); " } ?? "")if (e < best) { best = e; owner = \(index) | level << 24; } }\n"
+                march += "    { const int level = 0; FORMULA(\(function(f)), \(v), \(f.isCut)) \(f.tear.map { "tear = min(tear, \($0)(q) * w[12]); " } ?? "")if (e < best) { best = e; owner = \(index) | level << 24; } }\n"
             } }
             blocks += march.dropFirst(before.count)
             if !isSolved { rest += march.dropFirst(before.count) }
@@ -192,7 +203,9 @@ public enum SceneCompiler {
         r.isCornerCubes ? "cornerWalk<\(r.dimension), \(r.levels.count), \(normal)>" : "chamberWalk\(chamberShape(r).dropLast()), \(normal)>"
     }
     private static func distance(_ r: PolytopeRepeat) -> String {
-        r.isCornerCubes ? "cornerDistance<\(r.dimension), \(r.levels.count)>" : "chamberDistance<\(r.dimension), \(r.levels.count), \(groupsShape(r)), \(r.levels.indices.reduce(UInt64(0)) { $0 | (r.levels[$1].turn != 0 || r.levels[$1].tilt != 0 ? 1 << UInt64($1) : 0) })ul>"
+        // Levels after the last one drawn find nothing nearer: the loop need not reach them.
+        let last = (0...r.levels.count).last { r.shape(ofFrame: $0) != .none } ?? 0
+        return r.isCornerCubes ? "cornerDistance<\(r.dimension), \(last), \((0...r.levels.count).reduce(UInt64(0)) { $0 | (r.shape(ofFrame: $1) != .none ? 1 << UInt64($1) : 0) })ul>" : "chamberDistance<\(r.dimension), \(r.levels.count), \(groupsShape(r)), \(r.levels.indices.reduce(UInt64(0)) { $0 | (r.levels[$1].turn != 0 || r.levels[$1].tilt != 0 ? 1 << UInt64($1) : 0) })ul, \(kindsShape(r))>"
     }
     /// How far `q` is from its container, at least. Only for a repeat without a placement of its own.
     private static func outside(_ r: PolytopeRepeat) -> String {
@@ -206,6 +219,15 @@ public enum SceneCompiler {
     private static func chamberShape(_ r: PolytopeRepeat) -> String {
         let groups = Set((0...r.levels.count).map(r.group(ofFrame:)))
         return "<\(r.dimension), \(r.levels.count), \(groups.count == 1 ? groups.first!.number : 0)>"
+    }
+
+    /// What every level draws, two bits each: nothing, a ball, the cube of a cube's or a tesseract's mirrors, any other solid.
+    private static func kindsShape(_ r: PolytopeRepeat) -> String {
+        let kinds = (0...r.levels.count).map { k -> UInt64 in
+            let plane = r.plane(ofFrame: k), group = r.group(ofFrame: k), isCube = (group == .cube || group == .tesseract) && Float(plane.normal[0]) > 0.9999
+            return Float(plane.height) > 0 ? (isCube ? 2 : 3) : Float(plane.height) == 0 ? 1 : 0
+        }
+        return "\(kinds.indices.reduce(UInt64(0)) { $0 | kinds[$1] << (2 * UInt64($1)) })ul"
     }
 
     /// The polytope of every level, three bits each.

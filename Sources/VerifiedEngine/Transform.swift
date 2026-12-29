@@ -102,7 +102,8 @@ public enum SpaceMap: Sendable {
 
     /// The shader function, and its numbers in the order it reads them.
     func packed(amount: Float) -> (function: String, words: [Float]) {
-        let t = min(max(amount, 0), 1)
+        // A fold at its whole amount has a function that mixes nothing. Its words stay the same.
+        let t = min(max(amount, 0), 1), whole = t == 1 ? "Whole" : ""
         func list(_ v: SIMD3<Float>) -> [Float] { [v.x, v.y, v.z] }
         func unit(_ v: SIMD3<Float>) -> SIMD3<Float> { simd_length(v) > 1e-6 ? simd_normalize(v) : SIMD3(0, 1, 0) }
         /// The three mirrors of {p, q} that pass through the centre: x = 0, then these two.
@@ -134,7 +135,7 @@ public enum SpaceMap: Sendable {
         }
         switch self {
         case .inversion(let c, let r, let isLimited): return ("mapInversion", list(c) + [r * r, t, isLimited ? 20 : 1e6])
-        case .sphereFold(let a, let b): return ("mapSphereFold", [a * a, b * b, t])
+        case .sphereFold(let a, let b): return ("mapSphereFold\(whole)", [a * a, b * b, t])
         case .tubeFold(let a, let b, let n): return ("mapTube", [a * a, b * b, t] + list(unit(n)))
         case .twist(let n, let turn): return ("mapTwist", list(unit(n)) + [turn])
         case .bend(let n, let turn): return ("mapBend", list(unit(n)) + [abs(turn)])
@@ -152,7 +153,7 @@ public enum SpaceMap: Sendable {
         case .squares(let add, let passes): return ("mapSquares", [add.x, add.y, Float(passes)])
         case .bulbStep(let n, let limit, let add): return add.map { ("mapBulb", list($0) + [Float(n), limit]) } ?? ("mapBulbStep", [Float(n), limit])
         case .projection(let r): return ("mapProjection", [max(r, 0), min(t, 0.98)])
-        case .boxFold(let l, let repeats): return ("mapBox<\(repeats)>", list(simd_max(l, SIMD3(repeating: 0.01))) + [t])
+        case .boxFold(let l, let repeats): return ("mapBox\(whole)<\(repeats)>", list(simd_max(l, SIMD3(repeating: 0.01))) + [t])
         case .mengerFold: return ("mapMenger", [t])
         case .offsetFold(let c): return ("mapOffset", list(c) + [t])
         case .kaleidoscope(let n, let turn, let axis):

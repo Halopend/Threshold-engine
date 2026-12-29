@@ -298,11 +298,12 @@ struct EngineTests {
         #expect(hits > 2500 && missed == 0 && late == 0 && Double(early) < 0.06 * Double(hits), "\(missed) missed, \(late) late, \(early) early, of \(hits)")
     }
 
-    @Test("Turning further, resizing and reshaping a level of mixed polytopes does not compile. Another polytope does, unless drawn exactly, and so does a first turn")
+    @Test("Turning further, resizing and another solid for a level of mixed polytopes does not compile. Another polytope does, unless drawn exactly, and so do a first turn and a ball where a solid was")
     func polytopeValues() throws {
-        // Which levels turn at all is compiled in: undoing a turn that is none is work for every step.
-        var levels = [PolytopeRepeat.Level(group: .cube, corner: 0, turn: 0.2), .init(group: .icosahedron, corner: 1)]
-        _ = try draw(Scene(nodes: [Node(.polytopeRepeat(PolytopeRepeat(levels: levels)))])); #expect(renderer.geometryCompiles == 1)
+        // Which levels turn at all is compiled in: undoing a turn that is none is work for every step. So is whether a level
+        // draws a ball, a solid or nothing: asked of the values, every level measured them all.
+        var levels = [PolytopeRepeat.Level(group: .cube, corner: 0, turn: 0.2), .init(group: .icosahedron, corner: 1, shape: .solid(corner: 0))]
+        _ = try draw(Scene(nodes: [Node(.polytopeRepeat(PolytopeRepeat(shape: .solid(corner: 1), levels: levels)))])); #expect(renderer.geometryCompiles == 1)
         levels[0].turn = 1; levels[1].ratio = 0.3; levels[1].shape = .solid(corner: 2)
         let exact = Renderer.Options(isExact: true)
         levels[0].group = .cube; _ = try draw(Scene(nodes: [Node(.polytopeRepeat(PolytopeRepeat(shape: .solid(corner: 1), levels: levels)))])); #expect(renderer.geometryCompiles == 1)
@@ -311,6 +312,7 @@ struct EngineTests {
         levels[0].group = .cube; _ = try draw(Scene(nodes: [Node(.polytopeRepeat(PolytopeRepeat(levels: levels)))]), exact); #expect(renderer.geometryCompiles == 3)
         levels[1].tilt = 0.3; _ = try draw(Scene(nodes: [Node(.polytopeRepeat(PolytopeRepeat(levels: levels)))])); #expect(renderer.geometryCompiles == 4)
         levels[1].tilt = 0.5; levels[1].turn = -1; _ = try draw(Scene(nodes: [Node(.polytopeRepeat(PolytopeRepeat(levels: levels)))])); #expect(renderer.geometryCompiles == 4)
+        levels[1].shape = .ball; _ = try draw(Scene(nodes: [Node(.polytopeRepeat(PolytopeRepeat(levels: levels)))])); #expect(renderer.geometryCompiles == 5)
     }
 
     static let engine = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -682,6 +684,26 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
         let whole = try draw(0), compiles = renderer.geometryCompiles, near = try draw(0.1), faded = try draw(3)
         #expect(near.light == whole.light, "clear up close"); #expect(faded.hits == whole.hits && renderer.geometryCompiles == compiles)
         scene.atmospheres = []; let none = try draw(0); #expect(faded.light - none.light < (whole.light - none.light) / 2)
+    }
+
+    /// Written into the program, the number of passes lets the loop be written out. The shape is the same one.
+    @Test("A formula's passes can be written into its program: the same hits, and a program for each number")
+    func fixedPasses() throws {
+        let file = Self.formulas["Menger Sponge"]!, camera = Camera(eye: SIMD3(0, 0, 3.2)), renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!), side = 256
+        func scene(_ passes: Int) -> Scene { Scene(nodes: [Node(.formula(file.formula(iterations: passes)))]) }
+        func draw(_ fixes: Bool) throws -> [Record] {
+            var options = Renderer.Options(castsShadows: false); options.fixesPasses = fixes
+            try renderer.render(scene(4), camera: camera, width: side, height: side, options: options)
+            return Array(UnsafeBufferPointer(start: renderer.records.contents().assumingMemoryBound(to: Record.self), count: side * side))
+        }
+        let live = try draw(false), fixed = try draw(true), hits = live.count { $0.owner != Record.nothing }
+        let moved = zip(live, fixed).count { ($0.owner == Record.nothing) != ($1.owner == Record.nothing) || $0.owner != Record.nothing && abs($0.t - $1.t) > 1e-4 * $0.t }
+        #expect(hits > side * side / 10 && moved == 0, "\(moved) of \(hits) hits moved")
+        var options = Renderer.Options(); let before = Renderer.sources(for: scene(4), options: options)
+        #expect(before == Renderer.sources(for: scene(5), options: options), "live, the number is a value")
+        options.fixesPasses = true
+        #expect(Renderer.sources(for: scene(4), options: options) != Renderer.sources(for: scene(5), options: options) && Renderer.sources(for: scene(4), options: options) != before)
+        #expect(Renderer.sources(for: scene(-2), options: options) == Renderer.sources(for: scene(-3), options: options), "a number that cannot be a name stays a value")
     }
 
     /// The count is a look, so a block may make it for its rays. What it may not do is move what they hit.
