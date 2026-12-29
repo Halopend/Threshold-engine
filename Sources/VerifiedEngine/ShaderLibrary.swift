@@ -526,11 +526,13 @@ enum ShaderLibrary {
         const float k = clamp(v[3] / r2, 1.0f / v[5], v[5]);
         radial(m, centre, rel, r, mix(1.0f, k, v[4]), k < v[5] && v[4] > 0, r - sqrt(v[3] * v[5])); return m;
     }
-    // Words: inner and outer radius squared, amount.
-    static Warp mapSphereFold(Warp m, constant float* v) {
+    // Words: inner and outer radius squared, amount. `WHOLE`: the amount is 1, so nothing is mixed. An amount is
+    // nearly always 1, and mixing by a value that is only known when drawing was a seventh of this chain's time.
+    template<bool WHOLE = false> static Warp mapSphereFold(Warp m, constant float* v) {
         const float r2 = length_squared(m.p), r = sqrt(r2), k = r2 < v[1] ? v[1] / max(r2, v[0]) : 1.0f;
-        radial(m, float3(0), m.p, r, mix(1.0f, k, v[2]), r2 > v[0] && v[2] > 0, r - sqrt(v[1])); return m;
+        radial(m, float3(0), m.p, r, WHOLE ? k : mix(1.0f, k, v[2]), r2 > v[0] && (WHOLE || v[2] > 0), r - sqrt(v[1])); return m;
     }
+    static Warp mapSphereFoldWhole(Warp m, constant float* v) { return mapSphereFold<true>(m, v); }
     // Words: the same, axis. (across_dist_le)
     static Warp mapTube(Warp m, constant float* v) {
         const float3 n = float3(v[3], v[4], v[5]), along = dot(m.p, n) * n; m.p -= along; m = mapSphereFold(m, v); m.p += along; return m;
@@ -540,11 +542,12 @@ enum ShaderLibrary {
         const float r = length(m.p); radial(m, float3(0), m.p, r, mix(1.0f, v[0] / max(r, 1e-5f), v[1]), v[1] > 0, 0.0f); return m;
     }
     // Words: limit on each axis, amount.
-    template<bool REPEATS> static Warp mapBox(Warp m, constant float* v) {
+    template<bool REPEATS, bool WHOLE = false> static Warp mapBox(Warp m, constant float* v) {
         const float3 l = float3(v[0], v[1], v[2]);
         float3 q; if (REPEATS) { const float3 u = m.p + l; q = l - abs(u - 4.0f * l * floor(u / (4.0f * l)) - 2.0f * l); } else q = 2.0f * clamp(m.p, -l, l) - m.p;
-        m.p = mix(m.p, q, v[3]); return m;
+        m.p = WHOLE ? q : mix(m.p, q, v[3]); return m;
     }
+    template<bool REPEATS> static Warp mapBoxWhole(Warp m, constant float* v) { return mapBox<REPEATS, true>(m, v); }
     static Warp mapMenger(Warp m, constant float* v) {
         float3 a = abs(m.p); a.xy = float2(max(a.x, a.y), min(a.x, a.y)); a.xz = float2(max(a.x, a.z), min(a.x, a.z)); a.yz = float2(max(a.y, a.z), min(a.y, a.z));
         m.p = mix(m.p, a, v[0]); return m;

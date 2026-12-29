@@ -39,12 +39,15 @@ public enum SceneCompiler {
             if !node.transforms.isEmpty {
                 // Words: a placement as for a formula, each transform's own, then the shape's, unplaced.
                 hasMarched = true; tears = tears || node.transforms.contains { $0.map.tears }
-                var at = next + placedWords, maps = "", bends = "", rest: String?
+                var at = next + placedWords, maps = "", bends = "", rest: String?, read: [String: Int] = [:]
                 for t in node.transforms.merged { let m = t.map.packed(amount: t.amount)
-                    if isSolved { bends += "m = \(m.function.replacingOccurrences(of: "map", with: "bend"))(m, \(numbers) + \(at)); " }
+                    // A transform with the numbers of an earlier one reads that one's words: the passes of a group are
+                    // read once. Its own words stay in the arena, so nothing moves when they come to differ.
+                    let key = m.function + m.words.map { "\($0.bitPattern)" }.joined(separator: " "), from = read[key, default: at]; read[key] = from
+                    if isSolved { bends += "m = \(m.function.replacingOccurrences(of: "map", with: "bend").replacingOccurrences(of: "Whole", with: ""))(m, \(numbers) + \(from)); " }
                     // The first tear is looked across. Any after it only stop the step.
                     let isFirst = t.map.looksAcross && rest == nil, name = isFirst ? m.function.replacingOccurrences(of: "<false>", with: "") : m.function
-                    let call = "m = \(name)(m, \(numbers) + \(at)\(isFirst ? ", x" : t.map.usesStart ? ", from" : "")); "
+                    let call = "m = \(name)(m, \(numbers) + \(from)\(isFirst ? ", x" : t.map.usesStart ? ", from" : "")); "
                     if let r = rest { rest = r + call } else { maps += call; if isFirst { rest = "" } }
                     at += m.words.count
                 }
@@ -192,7 +195,9 @@ public enum SceneCompiler {
         r.isCornerCubes ? "cornerWalk<\(r.dimension), \(r.levels.count), \(normal)>" : "chamberWalk\(chamberShape(r).dropLast()), \(normal)>"
     }
     private static func distance(_ r: PolytopeRepeat) -> String {
-        r.isCornerCubes ? "cornerDistance<\(r.dimension), \(r.levels.count)>" : "chamberDistance<\(r.dimension), \(r.levels.count), \(groupsShape(r)), \(r.levels.indices.reduce(UInt64(0)) { $0 | (r.levels[$1].turn != 0 || r.levels[$1].tilt != 0 ? 1 << UInt64($1) : 0) })ul>"
+        // Levels after the last one drawn find nothing nearer: the loop need not reach them.
+        let last = (0...r.levels.count).last { r.shape(ofFrame: $0) != .none } ?? 0
+        return r.isCornerCubes ? "cornerDistance<\(r.dimension), \(last)>" : "chamberDistance<\(r.dimension), \(r.levels.count), \(groupsShape(r)), \(r.levels.indices.reduce(UInt64(0)) { $0 | (r.levels[$1].turn != 0 || r.levels[$1].tilt != 0 ? 1 << UInt64($1) : 0) })ul>"
     }
     /// How far `q` is from its container, at least. Only for a repeat without a placement of its own.
     private static func outside(_ r: PolytopeRepeat) -> String {
