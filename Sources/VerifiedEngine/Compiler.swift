@@ -197,7 +197,7 @@ public enum SceneCompiler {
     private static func distance(_ r: PolytopeRepeat) -> String {
         // Levels after the last one drawn find nothing nearer: the loop need not reach them.
         let last = (0...r.levels.count).last { r.shape(ofFrame: $0) != .none } ?? 0
-        return r.isCornerCubes ? "cornerDistance<\(r.dimension), \(last)>" : "chamberDistance<\(r.dimension), \(r.levels.count), \(groupsShape(r)), \(r.levels.indices.reduce(UInt64(0)) { $0 | (r.levels[$1].turn != 0 || r.levels[$1].tilt != 0 ? 1 << UInt64($1) : 0) })ul>"
+        return r.isCornerCubes ? "cornerDistance<\(r.dimension), \(last), \((0...r.levels.count).reduce(UInt64(0)) { $0 | (r.shape(ofFrame: $1) != .none ? 1 << UInt64($1) : 0) })ul>" : "chamberDistance<\(r.dimension), \(r.levels.count), \(groupsShape(r)), \(r.levels.indices.reduce(UInt64(0)) { $0 | (r.levels[$1].turn != 0 || r.levels[$1].tilt != 0 ? 1 << UInt64($1) : 0) })ul, \(kindsShape(r))>"
     }
     /// How far `q` is from its container, at least. Only for a repeat without a placement of its own.
     private static func outside(_ r: PolytopeRepeat) -> String {
@@ -211,6 +211,15 @@ public enum SceneCompiler {
     private static func chamberShape(_ r: PolytopeRepeat) -> String {
         let groups = Set((0...r.levels.count).map(r.group(ofFrame:)))
         return "<\(r.dimension), \(r.levels.count), \(groups.count == 1 ? groups.first!.number : 0)>"
+    }
+
+    /// What every level draws, two bits each: nothing, a ball, the cube of a cube's or a tesseract's mirrors, any other solid.
+    private static func kindsShape(_ r: PolytopeRepeat) -> String {
+        let kinds = (0...r.levels.count).map { k -> UInt64 in
+            let plane = r.plane(ofFrame: k), group = r.group(ofFrame: k), isCube = (group == .cube || group == .tesseract) && Float(plane.normal[0]) > 0.9999
+            return Float(plane.height) > 0 ? (isCube ? 2 : 3) : Float(plane.height) == 0 ? 1 : 0
+        }
+        return "\(kinds.indices.reduce(UInt64(0)) { $0 | kinds[$1] << (2 * UInt64($1)) })ul"
     }
 
     /// The polytope of every level, three bits each.

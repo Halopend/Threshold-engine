@@ -385,7 +385,7 @@ enum ShaderLibrary {
         }
     }
     // The same shape as a distance, for comparison.
-    template<int D, int L, ulong GROUPS, ulong TURNS> static float chamberDistance(float3 world, constant float* v, thread int& level) {
+    template<int D, int L, ulong GROUPS, ulong TURNS, ulong KINDS> static float chamberDistance(float3 world, constant float* v, thread int& level) {
         level = 0;   // every level is measured: looking for a reason to stop costs more
         Vec<D> q = lift<D>(world, 1, 1, v + 1); float s = 1, best = 1e9f;
         #pragma unroll
@@ -393,13 +393,15 @@ enum ShaderLibrary {
             // Which polytope a level has is compiled in, so only its own folds are left.
             const Chamber<D> c = frameAt<D, 0>(v, k); const int group = int(GROUPS >> (3 * k)) & 7;
             foldPoint(q, group);
-            const bool square = group == \(MirrorGroup.cube.number) || group == \(MirrorGroup.tesseract.number);
-            float x;
-            if (square && c.height > 0 && c.plane[0] > 0.9999f) {
+            // What a level draws is compiled in as well, two bits each: nothing, a ball, a cube, any other solid. Asked of
+            // the values, every level measured all of them and kept one: a quarter of the work where few levels draw.
+            const int kind = int(KINDS >> (2 * k)) & 3; float x = 1e9f;
+            if (kind == 2) {
                 // A cube, edges and corners included, not only its nearest face: longer steps.
                 float out = 0; for (int i = 0; i < D; ++i) { const float a = max(q.v[i] - c.height * s, 0.0f); out += a * a; }
                 x = sqrt(out) + min(q.v[0] - c.height * s, 0.0f);
-            } else x = c.height > 0 ? dotc(q, c.plane) - c.height * s : c.height == 0 ? sqrt(dotv(q, q)) - s : 1e9f; if (x < best) { best = x; level = k; }
+            } else if (kind == 3) x = dotc(q, c.plane) - c.height * s; else if (kind == 1) x = sqrt(dotv(q, q)) - s;
+            if (x < best) { best = x; level = k; }
             if (k == L) break;
             constant float* link = linkAt<D, L>(v, k);
             for (int j = 0; j < D; ++j) q.v[j] -= s * link[j];
@@ -463,12 +465,16 @@ enum ShaderLibrary {
         const float3 n = float3(rows[4 * top], rows[4 * top + 1], rows[4 * top + 2]);
         return { best * size, normalize(centre.v[top] + best * d.v[top] < 0 ? -n : n), level };
     }
-    template<int D, int L> static float cornerDistance(float3 world, constant float* v, thread int& level) {
+    template<int D, int L, ulong DRAWN> static float cornerDistance(float3 world, constant float* v, thread int& level) {
         level = 0; Vec<D> q = lift<D>(world, 1, 1, v + 1); constant float* at = v + 1 + 4 * D; float best = 1e9f;
         for (int k = 0; k <= L; ++k) {
-            const float h = at[3 * k], site = at[3 * k + 2]; float most = 0, out = 0;
-            for (int i = 0; i < D; ++i) { const float x = abs(q.v[i]), a = max(x - h, 0.0f); most = max(most, x); out += a * a; q.v[i] = x - site; }
-            const float x = h > 0 ? sqrt(out) + min(most - h, 0.0f) : 1e9f; if (x < best) { best = x; level = k; }
+            const float h = at[3 * k], site = at[3 * k + 2];
+            // Which levels draw is compiled in, a bit each: one that does not only folds.
+            if ((DRAWN >> k) & 1) {
+                float most = 0, out = 0;
+                for (int i = 0; i < D; ++i) { const float x = abs(q.v[i]), a = max(x - h, 0.0f); most = max(most, x); out += a * a; q.v[i] = x - site; }
+                const float x = h > 0 ? sqrt(out) + min(most - h, 0.0f) : 1e9f; if (x < best) { best = x; level = k; }
+            } else for (int i = 0; i < D; ++i) q.v[i] = abs(q.v[i]) - site;
         }
         return best * v[0];
     }

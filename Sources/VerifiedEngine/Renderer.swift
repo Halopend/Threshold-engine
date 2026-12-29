@@ -86,6 +86,14 @@ public final class Renderer {
         var looks: [[String]: MTLComputePipelineState] = [:]
         /// Source that did not compile, so a window asking 60 times a second is told, not kept waiting.
         var failures: [String: any Error] = [:]
+        /// The program asked for last. A scene is asked for again every frame, and finding it by its long source hashed all
+        /// of that text: most of the time `ready` took. This compares the text instead and hashes nothing.
+        var last: (source: String, program: Program)?
+        mutating func program(_ source: String) -> Program? {
+            if let last, last.source == source { return last.program }
+            guard let known = programs[source] else { return nil }
+            last = (source, known); return known
+        }
     }
     private let built = Mutex(Built())
     /// What the light's map was made for. The camera is not in it.
@@ -98,6 +106,9 @@ public final class Renderer {
     public private(set) var lightMaps = 0
     /// Everything the hit record depends on. While it stays the same, the record is kept and only the look runs.
     private struct FrameKey: Equatable { let source: String, arena: [Float], frame: [UInt8], columns: [Float], rows: [Float], sharesRays: Bool, sharesShadows: Bool }
+    /// What the grid of distances was made from: the shape, and what a distance reads of a frame. While these stay, so does the grid.
+    private struct GridKey: Equatable { let source: String, arena: [Float], reads: [SIMD4<Float>] }
+    private var gridKey: GridKey?
     /// What is kept for each eye.
     private struct Eye {
         var width = 0, height = 0, words = 1, key: FrameKey?, columns: [Float] = [], rows: [Float] = []
@@ -152,7 +163,8 @@ public final class Renderer {
     /// The scene with its programs, or nil while they are not built. Never compiles. Throws when they are known not to compile.
     public func ready(_ scene: Scene, options: Options = Options()) throws -> Ready? {
         let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing), key = Self.lookKey(scene)
-        let (program, look, failure) = built.withLock { ($0.programs[compiled.geometrySource], $0.looks[key], $0.failures[compiled.geometrySource] ?? $0.failures[Self.name(key)]) }
+        // A program that is built did not fail, so its source is not looked up among the failures.
+        let (program, look, failure) = built.withLock { let known = $0.program(compiled.geometrySource); return (known, $0.looks[key], (known == nil ? $0.failures[compiled.geometrySource] : nil) ?? $0.failures[Self.name(key)]) }
         if let failure { throw failure }
         guard let program, let look else { return nil }
         return Ready(scene: scene, options: options, compiled: compiled, program: program, look: look)
@@ -177,7 +189,7 @@ public final class Renderer {
     }
 
     private func program(_ compiled: CompiledScene) throws -> Program {
-        let source = compiled.geometrySource, (known, failure) = built.withLock { ($0.programs[source], $0.failures[source]) }
+        let source = compiled.geometrySource, (known, failure) = built.withLock { let known = $0.program(source); return (known, known == nil ? $0.failures[source] : nil) }
         if let known { return known }; if let failure { throw failure }
         let start = ContinuousClock.now
         let library: MTLLibrary
@@ -297,9 +309,12 @@ public final class Renderer {
             }
         }
 
+        // A distance reads the viewer only where room is cleared around them. A camera that turns, or moves through a shape without
+        // such room, finds the grid as it left it.
+        let gridWanted = drawn.isEmpty || shared.grid.w <= 0 ? nil : GridKey(source: compiled.geometrySource, arena: arena, reads: [shared.grid, scene.clearing == nil ? .zero : frames[drawn[0]].viewer * SIMD4(1, 1, 1, 0), shared.clearing, shared.bounds, shared.edge, shared.mirrorsAt, shared.mirrorA, shared.mirrorB])
         if !drawn.isEmpty { pass(\.geometry) { encoder in
             bind(arena, to: encoder); encoder.setBuffer(lightBuffers.last!, offset: 0, index: 5)
-            if shared.grid.w > 0, let bake = program.bake {   // the room kept clear is centred on the viewer, so one grid serves every eye
+            if let bake = program.bake, let gridWanted, gridWanted != gridKey {   // the room kept clear is centred on the viewer, so one grid serves every eye
                 let n = Self.gridCells; encoder.setBytes(&frames[drawn[0]], length: MemoryLayout<Frame>.stride, index: 0); encoder.setTexture(grid, index: 0); encoder.setComputePipelineState(bake)
                 encoder.dispatchThreads(MTLSize(width: n, height: n, depth: n), threadsPerThreadgroup: MTLSize(width: 4, height: 4, depth: 4))
             } else if program.orbits != nil { encoder.setTexture(grid, index: 0) }
@@ -330,7 +345,7 @@ public final class Renderer {
                 }
             }
         } }
-        for i in drawn { eyes[i].key = keys[i] }; self.frames += drawn.count
+        for i in drawn { eyes[i].key = keys[i] }; self.frames += drawn.count; if program.bake != nil, let gridWanted { gridKey = gridWanted }
         struct Look { var sky: SIMD4<Float>, ambient: Float, count: UInt32, pad = SIMD2<Float>() }
         var look = Look(sky: SIMD4(scene.sky, 0), ambient: scene.ambient, count: UInt32(scene.nodes.count))
         // Each node's colour, and in `w` where its levels' own colours start. 0 is none.

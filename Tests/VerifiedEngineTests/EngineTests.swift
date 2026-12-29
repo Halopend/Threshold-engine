@@ -298,11 +298,12 @@ struct EngineTests {
         #expect(hits > 2500 && missed == 0 && late == 0 && Double(early) < 0.06 * Double(hits), "\(missed) missed, \(late) late, \(early) early, of \(hits)")
     }
 
-    @Test("Turning further, resizing and reshaping a level of mixed polytopes does not compile. Another polytope does, unless drawn exactly, and so does a first turn")
+    @Test("Turning further, resizing and another solid for a level of mixed polytopes does not compile. Another polytope does, unless drawn exactly, and so do a first turn and a ball where a solid was")
     func polytopeValues() throws {
-        // Which levels turn at all is compiled in: undoing a turn that is none is work for every step.
-        var levels = [PolytopeRepeat.Level(group: .cube, corner: 0, turn: 0.2), .init(group: .icosahedron, corner: 1)]
-        _ = try draw(Scene(nodes: [Node(.polytopeRepeat(PolytopeRepeat(levels: levels)))])); #expect(renderer.geometryCompiles == 1)
+        // Which levels turn at all is compiled in: undoing a turn that is none is work for every step. So is whether a level
+        // draws a ball, a solid or nothing: asked of the values, every level measured them all.
+        var levels = [PolytopeRepeat.Level(group: .cube, corner: 0, turn: 0.2), .init(group: .icosahedron, corner: 1, shape: .solid(corner: 0))]
+        _ = try draw(Scene(nodes: [Node(.polytopeRepeat(PolytopeRepeat(shape: .solid(corner: 1), levels: levels)))])); #expect(renderer.geometryCompiles == 1)
         levels[0].turn = 1; levels[1].ratio = 0.3; levels[1].shape = .solid(corner: 2)
         let exact = Renderer.Options(isExact: true)
         levels[0].group = .cube; _ = try draw(Scene(nodes: [Node(.polytopeRepeat(PolytopeRepeat(shape: .solid(corner: 1), levels: levels)))])); #expect(renderer.geometryCompiles == 1)
@@ -311,6 +312,7 @@ struct EngineTests {
         levels[0].group = .cube; _ = try draw(Scene(nodes: [Node(.polytopeRepeat(PolytopeRepeat(levels: levels)))]), exact); #expect(renderer.geometryCompiles == 3)
         levels[1].tilt = 0.3; _ = try draw(Scene(nodes: [Node(.polytopeRepeat(PolytopeRepeat(levels: levels)))])); #expect(renderer.geometryCompiles == 4)
         levels[1].tilt = 0.5; levels[1].turn = -1; _ = try draw(Scene(nodes: [Node(.polytopeRepeat(PolytopeRepeat(levels: levels)))])); #expect(renderer.geometryCompiles == 4)
+        levels[1].shape = .ball; _ = try draw(Scene(nodes: [Node(.polytopeRepeat(PolytopeRepeat(levels: levels)))])); #expect(renderer.geometryCompiles == 5)
     }
 
     static let engine = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
