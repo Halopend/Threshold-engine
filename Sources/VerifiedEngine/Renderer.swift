@@ -64,6 +64,9 @@ public final class Renderer {
         public var sharesPassing = false
         /// How many steps an atmosphere that asks for them reads as 1.
         public var countedSteps = 100
+        /// Makes the program for the number of passes each formula has now: up to a fifth faster where a formula's loop has no
+        /// way out but its count. A change of that number then compiles, as adding a transform does.
+        public var fixesPasses = false
         public init(strategy: Strategy = .solved, isExact: Bool = false, sharesRays: Bool = true, sharesShadows: Bool = true, castsShadows: Bool = true, hitSize: Float = 0.5, steps: Int = 1000, isLocked: Bool = false) {
             self.isLocked = isLocked; self.isExact = isExact
             self.hitSize = hitSize; self.steps = steps; self.castsShadows = castsShadows; self.strategy = strategy; self.sharesRays = sharesRays; self.sharesShadows = sharesShadows
@@ -138,7 +141,7 @@ public final class Renderer {
     /// The source of every program that drawing `scene` takes, for an app that compiles them beforehand.
     public static func sources(for scene: Scene, options: Options = Options()) -> [String] {
         let options = fitting(options, scene)
-        return [ShaderLibrary.look(nil, []), SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing).geometrySource,
+        return [ShaderLibrary.look(nil, []), SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing, fixesPasses: options.fixesPasses).geometrySource,
                 ShaderLibrary.look(surface(scene), scene.atmospheres)]
     }
 
@@ -162,7 +165,7 @@ public final class Renderer {
 
     /// The scene with its programs, or nil while they are not built. Never compiles. Throws when they are known not to compile.
     public func ready(_ scene: Scene, options: Options = Options()) throws -> Ready? {
-        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing), key = Self.lookKey(scene)
+        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing, fixesPasses: options.fixesPasses), key = Self.lookKey(scene)
         // A program that is built did not fail, so its source is not looked up among the failures.
         let (program, look, failure) = built.withLock { let known = $0.program(compiled.geometrySource); return (known, $0.looks[key], (known == nil ? $0.failures[compiled.geometrySource] : nil) ?? $0.failures[Self.name(key)]) }
         if let failure { throw failure }
@@ -173,7 +176,7 @@ public final class Renderer {
     /// The same, and builds what is missing. Other threads may draw meanwhile.
     @discardableResult
     public func prepare(_ scene: Scene, options: Options = Options()) throws -> Ready {
-        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing)
+        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing, fixesPasses: options.fixesPasses)
         return Ready(scene: scene, options: options, compiled: compiled, program: try program(compiled), look: try lookPipeline(scene))
     }
 

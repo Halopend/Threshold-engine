@@ -25,12 +25,20 @@ public enum Strategy: Sendable { case solved, marched }
 public enum SceneCompiler {
     /// - Parameter isLocked: compile the values in as well. Faster to draw, but any change of a value compiles.
     /// - Parameter sharesPassing: blocks of rays count how close they pass as well, for a scene whose atmospheres ask that and not for steps.
+    /// - Parameter fixesPasses: write each formula's number of passes into the program, so that its loop is written out. A
+    ///   change of that number then compiles; every other value stays a value.
     /// - Parameter isExact: solve every repeat that can be, for exact edges. Marching is two to four times faster for repeats on
     ///   polytopes, but for cubes on the corners of cubes, and for solid repeats behind mirrors and similarities.
-    public static func compile(_ scene: Scene, strategy: Strategy = .solved, isExact: Bool = false, isLocked: Bool = false, sharesPassing: Bool = false) -> CompiledScene {
+    public static func compile(_ scene: Scene, strategy: Strategy = .solved, isExact: Bool = false, isLocked: Bool = false, sharesPassing: Bool = false, fixesPasses: Bool = false) -> CompiledScene {
         let numbers = isLocked ? "kLocked" : "a.v", shares = scene.readsSteps ? 2 : sharesPassing && scene.readsPassing ? 1 : 0
         var layout: [NodeID: Range<Int>] = [:], next = 0
         var functions: [String: String] = [:], preludes: [String] = [], solve = "", occlude = "", march = "", blocks = "", rest = "", bent = "", bentHits = "", hasMarched = false, tears = false, orbits = "", alongside = ""
+        // A formula's function, or one that hands it the number of passes its values hold now. Named after the other, so it sorts after it.
+        func function(_ f: Formula) -> String {
+            guard fixesPasses, let at = f.count, at < f.values.count, f.values[at] >= 0, f.values[at] < 1e6 else { return f.function }
+            let name = "\(f.function)_\(Int(f.values[at]))"
+            functions[name] = "static float \(name)(float3 p, constant float* v) { return \(f.function)(p, v, \(Int(f.values[at]))); }"; return name
+        }
         for (index, node) in scene.nodes.enumerated() {
             let words = pack(node).count
             layout[node.id] = next..<(next + words)
@@ -62,7 +70,7 @@ public enum SceneCompiler {
                     }
                 case .solid(let s): shape = "solidDistance<\(s.normals.count)>(m.p, \(numbers) + \(at))"
                 case .formula(let f):
-                    functions[f.function] = f.source; shape = "\(f.function)(m.p, \(numbers) + \(at))"
+                    functions[f.function] = f.source; shape = "\(function(f))(m.p, \(numbers) + \(at))"
                     if let tear = f.tear { tears = true; let call = "tearAt(m, \(tear)(m.p)); "; if let r = rest { rest = r + call } else { maps += call } }
                     if !f.prelude.isEmpty, !preludes.contains(f.prelude) { preludes.append(f.prelude) }
                 }
@@ -97,7 +105,7 @@ public enum SceneCompiler {
             case .formula(let f):
                 functions[f.function] = f.source; hasMarched = true; tears = tears || f.tear != nil
                 if !f.prelude.isEmpty, !preludes.contains(f.prelude) { preludes.append(f.prelude) }
-                march += "    { const int level = 0; FORMULA(\(f.function), \(v), \(f.isCut)) \(f.tear.map { "tear = min(tear, \($0)(q) * w[12]); " } ?? "")if (e < best) { best = e; owner = \(index) | level << 24; } }\n"
+                march += "    { const int level = 0; FORMULA(\(function(f)), \(v), \(f.isCut)) \(f.tear.map { "tear = min(tear, \($0)(q) * w[12]); " } ?? "")if (e < best) { best = e; owner = \(index) | level << 24; } }\n"
             } }
             blocks += march.dropFirst(before.count)
             if !isSolved { rest += march.dropFirst(before.count) }

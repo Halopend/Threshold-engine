@@ -686,6 +686,26 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
         scene.atmospheres = []; let none = try draw(0); #expect(faded.light - none.light < (whole.light - none.light) / 2)
     }
 
+    /// Written into the program, the number of passes lets the loop be written out. The shape is the same one.
+    @Test("A formula's passes can be written into its program: the same hits, and a program for each number")
+    func fixedPasses() throws {
+        let file = Self.formulas["Menger Sponge"]!, camera = Camera(eye: SIMD3(0, 0, 3.2)), renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!), side = 256
+        func scene(_ passes: Int) -> Scene { Scene(nodes: [Node(.formula(file.formula(iterations: passes)))]) }
+        func draw(_ fixes: Bool) throws -> [Record] {
+            var options = Renderer.Options(castsShadows: false); options.fixesPasses = fixes
+            try renderer.render(scene(4), camera: camera, width: side, height: side, options: options)
+            return Array(UnsafeBufferPointer(start: renderer.records.contents().assumingMemoryBound(to: Record.self), count: side * side))
+        }
+        let live = try draw(false), fixed = try draw(true), hits = live.count { $0.owner != Record.nothing }
+        let moved = zip(live, fixed).count { ($0.owner == Record.nothing) != ($1.owner == Record.nothing) || $0.owner != Record.nothing && abs($0.t - $1.t) > 1e-4 * $0.t }
+        #expect(hits > side * side / 10 && moved == 0, "\(moved) of \(hits) hits moved")
+        var options = Renderer.Options(); let before = Renderer.sources(for: scene(4), options: options)
+        #expect(before == Renderer.sources(for: scene(5), options: options), "live, the number is a value")
+        options.fixesPasses = true
+        #expect(Renderer.sources(for: scene(4), options: options) != Renderer.sources(for: scene(5), options: options) && Renderer.sources(for: scene(4), options: options) != before)
+        #expect(Renderer.sources(for: scene(-2), options: options) == Renderer.sources(for: scene(-3), options: options), "a number that cannot be a name stays a value")
+    }
+
     /// The count is a look, so a block may make it for its rays. What it may not do is move what they hit.
     @Test("Blocks of rays can count the glow for their rays: the same hits, and nearly the same glow")
     func sharedGlow() throws {

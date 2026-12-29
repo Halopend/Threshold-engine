@@ -174,6 +174,9 @@ public struct Formula: Sendable {
     public var facing: String?
     /// The distance in fewer passes, with the arguments of `function`: for soft shadows. For one with steps.
     public var fewer: String?
+    /// Which of its values is a whole number of passes, for a function that also takes it as a third argument, an `int`. A
+    /// program may then be made for that number alone, with the loop written out: faster, and a change of it compiles.
+    public var count: Int?
     public init(function: String, source: String, values: [Float], container: Float, guarantee: Guarantee = .estimated, isCut: Bool = false, step: Float = 1, prelude: String = "", orbit: String? = nil, tear: String? = nil) {
         self.orbit = orbit; self.tear = tear
         self.function = function; self.source = source; self.values = values; self.container = container; self.guarantee = guarantee
