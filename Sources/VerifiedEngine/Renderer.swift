@@ -29,6 +29,8 @@ public struct Frame {
     var countedSteps: Float = 100
     /// What a scene's nearness fades by with distance.
     var nearnessFade: Float = 0
+    /// Always 0. Without it these bytes are leftover memory, and two equal frames compare as different.
+    var unused = SIMD2<Float>()
     /// For a formula that says how its rays step: the start, then how near is a hit: at least, more by distance, and as a share of it.
     var stepping = SIMD4<Float>()
 }
