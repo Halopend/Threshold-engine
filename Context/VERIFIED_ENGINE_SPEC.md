@@ -291,6 +291,9 @@ For a formula that expands: at `x` it multiplies sizes by at most `a(x)`, never 
 | Detail per iteration | The derivative is at least `Aᵏ` | `pow_le_orbitSlope` |
 | Mandelbox | Expands for any scale beyond ±1, in any dimension | `mandelbox_expands` |
 | Its proven growth fits | It is at least the slope at the point | `mandelbox_growth_ge` |
+| Iterations for a zoom | A hit is a size on screen, so at zoom `Z` it is `Z` times smaller in the shape's units. `j` more iterations with `Z ≤ c·Aʲ` make what `k` left, `B / Aᵏ`, smaller by `Z / c` | `zoom_iterations` |
+| The ceiling follows | After `k + j` iterations it is below `c·((M + K) / Aᵏ) / Z` for an orbit within `M`: with near stop, what later iterations could change shrinks with the hit | `ceiling_le_of_zoom` |
+| Rounded | `j` the nearest whole number to `log Z / log A` keeps the margin `c` at `√A` | `zoom_rounded` |
 
 ### Equations
 
