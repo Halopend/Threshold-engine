@@ -21,6 +21,7 @@ On Vision Pro or in its simulator: open `Sources/engine-viewer/Vision/EngineVisi
 |---|---|
 | `Scene.swift` | What is edited: nodes with permanent IDs, placements, formulas, camera, light |
 | `Polytope.swift` | Mirror groups, and repeats on their sites with turned and mixed levels |
+| `Form.swift` | Shapes that no mirrors make: rounded box, torus, cone, box frame and others, alone or in repeats. Four go on for ever and stay alone |
 | `FormulaFile.swift` | Reads `.threshfx` files: controls, helpers, and what is refused |
 | `SceneFile.swift` | Reads the shape, its transforms and the view from the app's `.thresh` scenes |
 | `Transform.swift` | The space transforms: folds, inversions, mirrors, repeats |
@@ -41,8 +42,8 @@ On Vision Pro or in its simulator: open `Sources/engine-viewer/Vision/EngineVisi
 | `engine-viewer/Shared/` | What the Mac and headset viewers both show: frames a second and frame time (`FrameMeter.swift`) |
 | `engine-viewer/Vision/` | The same for Vision Pro, and as temporary. The project is made from `project.yml` by `xcodegen` |
 
-**What it does:** the union of solved repeats with cube symmetry (balls, cubes, octahedra, rhombic solids, in 3D or a slice of 4D or 5D), repeats on any regular polytope of 3D or 4D, with a different one, a turn and a shape for every level, solved convex solids from their faces in any dimension, and custom distance formulas, from `.threshfx` files or from code, with one light, hard shadows, a colour per node or for each level of a repeat, which can pulse, and room kept clear around the viewer. Any shape can go through a list of space transforms. Those made of mirrors and similarities can be solved too, for exact edges (`isExact`); marching them is faster. A finished scene can be locked: its values are compiled in. The whole scene can be cut to a ball, a cube or another regular solid, with a soft edge, and can leave the room behind it visible. It opens the app's `.thresh` scenes with their colours and lights, and says what of the shape it leaves out.
+**What it does:** the union of solved repeats with cube symmetry (balls, cubes, octahedra, rhombic solids, in 3D or a slice of 4D or 5D), repeats on any regular polytope of 3D or 4D, with a different one, a turn and a shape for every level, also shapes with a distance of their own such as a torus or a box frame, solved convex solids from their faces in any dimension, and custom distance formulas, from `.threshfx` files or from code, with one light, hard shadows, a colour per node or for each level of a repeat, which can pulse, and room kept clear around the viewer. Any shape can go through a list of space transforms. Those made of mirrors and similarities can be solved too, for exact edges (`isExact`); marching them is faster. A finished scene can be locked: its values are compiled in. The whole scene can be cut to a ball, a cube or another regular solid, with a soft edge, and can leave the room behind it visible. It opens the app's `.thresh` scenes with their colours and lights, and says what of the shape it leaves out.
 
-**What it does not do yet:** intersecting and subtracting, the app's other transforms (twist, bend, ripple, Möbius and so on), reusing rays between frames, and music.
+**What it does not do yet:** hollow solids, intersecting and subtracting, the app's other transforms (twist, bend, ripple, Möbius and so on), reusing rays between frames, and music.
 
 Only structure compiles: the kinds of node, their order, dimension and level count. Moving, sizing, colouring and lighting rewrite a few hundred bytes.

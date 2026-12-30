@@ -143,7 +143,7 @@ public struct Formula: Sendable {
     public var function: String
     public var source: String
     public var values: [Float]
-    /// A ball around the origin that holds the whole shape.
+    /// A ball around the origin that holds the whole shape. Without an end it is the node's `reach`.
     public var container: Float
     public var guarantee: Guarantee
     /// Whether the container cuts the shape, for one that goes on past it. (Clear.inter)
