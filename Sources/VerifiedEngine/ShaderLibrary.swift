@@ -932,7 +932,7 @@ enum ShaderLibrary {
     }
     // Shared shadow rays: the same from the light. Its rays run side by side, so a block keeps one
     // width at every depth (light_block). `out` is how deep each cell is clear, from the light's side
-    // of the ball that holds every marched node. The camera plays no part, so it is reused:
+    // of the ball that holds every marched node. The camera plays no part, but where a formula takes more iterations nearer the eye, so it is reused:
     // room cleared around the viewer is left out, which only makes it more careful. (clearing_adds)
     kernel void lightBlocks(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], constant Pass& pass [[buffer(2)]],
                             device const float* in [[buffer(3)]], device float* out [[buffer(4)]], uint2 id [[thread_position_in_grid]]) {
