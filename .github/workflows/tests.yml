@@ -1,0 +1,40 @@
+name: Tests
+
+# Runs inside a checkout of the app, because some tests open the app's scenes and formulas.
+on:
+  push:
+    branches: [main]
+    paths-ignore: &no_code_change
+      - '**/*.md'
+      - Proofs/**
+  pull_request:
+    paths-ignore: *no_code_change
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Engine tests
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Check out the app
+        uses: actions/checkout@v6
+        with:
+          repository: Halopend/MetalRaymarch-main
+          ref: dev
+          persist-credentials: false
+      - name: Check out this engine in its place
+        uses: actions/checkout@v6
+        with:
+          path: Engine
+          persist-credentials: false
+      - name: Run the tests
+        working-directory: Engine
+        run: swift test

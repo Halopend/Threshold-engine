@@ -1060,11 +1060,12 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
             for i in records.indices where records[i].owner == 1 || (records[i].owner == 0 && records[i].level % 2 == 1) { #expect(now[i] == plain[i]) }
             #expect(renderer.geometryCompiles == compiles && renderer.frames == frames)
         }
-        // Enough of them that they no longer fit beside the command.
-        var many = Scene(nodes: (0..<70).map { i in Node(.cubeRepeat(CubeRepeat(levels: 3)), placement: Placement(position: SIMD3(0.32 * (Float(i % 10) - 4.5), 0.32 * (Float(i / 10) - 3), 0), scale: 0.09)) })
-        many.nodes[69].levelColors = [0: SIMD3(1, 0, 0)]; many.nodes[0].levelColors = [3: SIMD3(0, 1, 0)]; for i in 1..<69 { many.nodes[i].levelColors = [1: SIMD3(0, 0, 1)] }
+        // Enough colours that they no longer fit beside the command: 265 of 16 bytes, over 4096. By many levels, not many
+        // nodes, because GitHub's virtual GPU often fails to compile a program for 70 nodes.
+        var many = Scene(nodes: (0..<24).map { i in Node(.cubeRepeat(CubeRepeat(levels: 9)), placement: Placement(position: SIMD3(0.32 * (Float(i % 10) - 4.5), 0.32 * (Float(i / 10) - 3), 0), scale: 0.09)) })
+        many.nodes[23].levelColors = [0: SIMD3(1, 0, 0)]; many.nodes[0].levelColors = [3: SIMD3(0, 1, 0)]; for i in 1..<23 { many.nodes[i].levelColors = [1: SIMD3(0, 0, 1)] }
         let records = try draw(many), picture = renderer.picture.contents().bindMemory(to: SIMD4<UInt8>.self, capacity: size.0 * size.1)
-        let last = records.indices.filter { records[$0].owner == 69 && records[$0].level == 0 }
+        let last = records.indices.filter { records[$0].owner == 23 && records[$0].level == 0 }
         #expect(!last.isEmpty && last.allSatisfy { picture[$0].x > 0 && picture[$0].y == 0 })
     }
 
@@ -1082,7 +1083,13 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
             var all: [(SIMD3<Double>, Double)] = [], last = [(SIMD3<Double>.zero, 0.4)]
             for level in 0...2 {
                 if !hidden.contains(level) { all += last }
-                last = last.flatMap { c, h in (0..<8).map { i in (c + SIMD3(i & 1 == 0 ? 1 : -1, i & 2 == 0 ? 1 : -1, i & 4 == 0 ? 1 : -1) * h * 1.5 * 1.1, h / 2) } }
+                last = last.flatMap { (c: SIMD3<Double>, h: Double) -> [(SIMD3<Double>, Double)] in
+                    let step: Double = h * 1.5 * 1.1
+                    return (0..<8).map { (i: Int) -> (SIMD3<Double>, Double) in
+                        let x: Double = i & 1 == 0 ? step : -step, y: Double = i & 2 == 0 ? step : -step, z: Double = i & 4 == 0 ? step : -step
+                        return (c + SIMD3<Double>(x, y, z), h / 2)
+                    }
+                }
             }
             return all
         }
