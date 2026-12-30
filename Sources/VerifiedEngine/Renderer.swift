@@ -353,11 +353,12 @@ public final class Renderer {
         for i in drawn { eyes[i].key = keys[i] }; self.frames += drawn.count; if program.bake != nil, let gridWanted { gridKey = gridWanted }
         struct Look { var sky: SIMD4<Float>, ambient: Float, count: UInt32, pad = SIMD2<Float>() }
         var look = Look(sky: SIMD4(scene.sky, 0), ambient: scene.ambient, count: UInt32(scene.nodes.count))
-        // Each node's colour, and in `w` where its levels' own colours start. 0 is none.
+        // Each node's colour, and in `w` where its levels' own colours start. 0 is none. A level's `w` says whether it has one:
+        // where there is a palette, the others keep the palette's.
         var colors = scene.nodes.map { SIMD4($0.color, 0) } + [SIMD4<Float>()]
         for (i, node) in scene.nodes.enumerated() where !node.levelColors.isEmpty || !node.levelPulses.isEmpty {
             colors[i].w = Float(colors.count)
-            colors += (0...node.levels).map { SIMD4(node.color(ofLevel: $0, at: scene.time), 0) }
+            colors += (0...node.levels).map { SIMD4(node.color(ofLevel: $0, at: scene.time), node.levelColors[$0] == nil && node.levelPulses[$0] == nil ? 0 : 1) }
         }
         let palette = scene.palette.flatMap { $0.stops.isEmpty ? nil : $0.packed(at: scene.time) } ?? [.zero]
         let air = Self.air(scene, surface)

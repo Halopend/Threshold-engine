@@ -1392,6 +1392,25 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
         }
     }
 
+    @Test("A level's own colour takes the gradient's place on that level only, as the app saves it")
+    func ownLevelColors() throws {
+        // Level 1 is skipped, so the app's level 2 is the engine's first.
+        func shape(_ rules: String) throws -> SolidShape { try SolidShape(values: [0, 1, 0, 0], copies: SolidCopies(json: Data(#"{"polytope":"cube","position":"faces","size":0.45,"levels":3,"rules":[\#(rules)]}"#.utf8))) }
+        let plain = try shape(#"{},{"mode":"skip"}"#), own = try shape(#"{"colour":0.5,"ownColour":[0,1,0]},{"mode":"skip"},{"ownColour":[1,0,0]}"#)
+        #expect(plain.levelColors.isEmpty && own.levelColors == [0: SIMD3(0, 1, 0), 1: SIMD3(1, 0, 0)] && own.missing.isEmpty)
+        #expect(try shape(#"{"colour":0.5}"#).missing == ["a level's own colour"])
+        var node = Node(own.content); node.set([], then: own.transforms); var scene = Scene(nodes: [node]), p = Palette()
+        p.stops = [SIMD4(0.2, 0.2, 1, 0)]; p.saturation = 1; p.vibrance = 0; scene.palette = p
+        func picture() -> [SIMD4<UInt8>] { Array(UnsafeBufferPointer(start: renderer.picture.contents().bindMemory(to: SIMD4<UInt8>.self, capacity: size.0 * size.1), count: size.0 * size.1)) }
+        let records = try draw(scene), before = picture(), compiles = renderer.geometryCompiles
+        scene.nodes[0].levelColors = own.levelColors; _ = try draw(scene); let after = picture(); var seen = [0, 0, 0]
+        for i in records.indices where records[i].owner == 0 {
+            let level = Int(records[i].level); seen[level] += 1
+            if level == 2 { #expect(after[i] == before[i]) } else { #expect(level == 0 ? after[i].y >= after[i].x && after[i].y >= after[i].z : after[i].x >= after[i].y && after[i].x >= after[i].z) }
+        }
+        #expect(seen.allSatisfy { $0 > 10 }, "\(seen)"); #expect(renderer.geometryCompiles == compiles)
+    }
+
     @Test("What a formula reports is what the palette reads", arguments: ["Kleinian", "Mandelbulb"])
     func gathered(name: String) throws {
         var scene = Scene(nodes: [Node(.formula(Self.formulas[name]!.formula(container: 1.5)))]), p = Palette(); p.stops = [SIMD4(0, 0, 0, 0), SIMD4(1, 1, 1, 1)]; p.smoothing = 0; p.mapping = .iterations

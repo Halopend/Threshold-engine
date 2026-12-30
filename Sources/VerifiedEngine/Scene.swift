@@ -217,7 +217,7 @@ public struct Node: Sendable, Identifiable {
     /// Look only. Never part of the geometry program.
     public var color: SIMD3<Float>
     /// A colour of its own for any level of a repeat: 0 is the shape it starts from, 1 its first copies.
-    /// The levels left out take `color`. Look only.
+    /// The levels left out take `color`, or the palette's where the scene has one. Look only.
     public var levelColors: [Int: SIMD3<Float>] = [:]
     /// A second colour any level swells to and back, over and over. Look only, so a still frame is kept.
     public var levelPulses: [Int: Pulse] = [:]

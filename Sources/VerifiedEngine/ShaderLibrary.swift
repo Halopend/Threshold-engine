@@ -1166,13 +1166,15 @@ enum ShaderLibrary {
     #define AIR_READ
     #endif
     // One pixel the way the app colours it: gradient, sun and spotlight, what lies in between, then the grade. Linear light, 0 to 1.
-    static float3 painted(Record r, Paint paint, float3 rd, constant Frame& f, constant float4* v AIR_TAKEN) {
+    static float3 painted(Record r, Paint paint, float3 rd, constant Frame& f, constant float4* v, constant float4* colors AIR_TAKEN) {
         float3 c = 0; const float inverse = v[4].z; const half4 orbit = paint.orbit;
         if (r.owner != kNothing) {
             const float3 n = unpackNormal(r.normal), p = f.eye.xyz + r.t * rd; const int mapping = int(v[0].y); float t = orbit.x;
             if (mapping == 1) t = orbit.y; else if (mapping == 2) t = saturate(r.t * inverse * 0.1f); else if (mapping == 3) t = orbit.z;
             else if (mapping == 4) t = saturate(n.y * 0.5f + 0.5f); else if (mapping == 5) t = mix(float(orbit.x), float(orbit.y), saturate(v[1].z));
-            const float3 own = gradientAt(fract(t * v[0].z + v[0].w), v + 9, int(v[0].x), v[1].x, v[1].y > 0);
+            float3 own = gradientAt(fract(t * v[0].z + v[0].w), v + 9, int(v[0].x), v[1].x, v[1].y > 0);
+            // A level with a colour of its own takes that in place of the gradient's.
+            const float4 whole = colors[r.owner & 0xffffff]; if (whole.w > 0) { const float4 level = colors[uint(whole.w) + (r.owner >> 24)]; if (level.w > 0) own = level.rgb; }
     #if SURFACE
             c = surfaced(own, p, n, rd, paint, f, v, air);
     #else
@@ -1225,7 +1227,7 @@ enum ShaderLibrary {
         // Where the room behind the scene shows, nothing hit is clear. What glows there is added to the room.
         const uchar alpha = f.edge.w > 0 ? (r.owner == kNothing ? 0 : f.edge.z > 0 ? uchar(255.0f * left + 0.5f) : 255) : 255;
         if (palette[0].x > 0) {
-            out[id.y * f.size.x + id.x] = uchar4(uchar3(encoded(left * painted(r, orbits[id.y * f.size.x + id.x], aim(id, 1, f, edges).rd, f, palette AIR_GIVEN)) * 255.0f + 0.5f), alpha); return;
+            out[id.y * f.size.x + id.x] = uchar4(uchar3(encoded(left * painted(r, orbits[id.y * f.size.x + id.x], aim(id, 1, f, edges).rd, f, palette, colors AIR_GIVEN)) * 255.0f + 0.5f), alpha); return;
         }
         float3 c = look.sky.rgb * mix(1.15f, 0.6f, saturate(0.5f - aim(id, 1, f, edges).rd.y));
         if (r.owner != kNothing) {
