@@ -37,4 +37,7 @@ jobs:
           persist-credentials: false
       - name: Run the tests
         working-directory: Engine
-        run: swift test
+        run: |
+          swift build --build-tests
+          for n in 1 2 3; do swift test --skip-build --filter levelColors || true; done
+          exit 1
