@@ -89,11 +89,11 @@ public struct SceneFile: Sendable {
         // It also draws its points towards the ball in every pass, where other shapes are drawn there once, before their transforms.
         let toBall = body.sphereProjectionEnabled == true ? body.sphereProjectionBlend ?? 0 : 0, ball = body.sphereProjectionRadius ?? 1
         if kind == "mandelbox" { given = given.prefix(3) + [body.fractalScale ?? 2.8, toBall, ball] }
-        var content: Content, last: [Transform] = [], lost: [String] = []
+        var content: Content, last: [Transform] = [], own: [Int: SIMD3<Float>] = [:], lost: [String] = []
         if let file = formulas[kind] {
             content = .formula(file.formula(Dictionary(uniqueKeysWithValues: given.prefix(16).enumerated().map { ($0.offset, $0.element) }), iterations: max(Int(body.fractalIterations), 2), container: around))
         } else if kind == "constructionPrimitive", given.count > 4 {
-            (content, last, lost) = try Self.solid(given, copies: (body.sceneState?.geometry?.primitiveRepeats ?? []).first { $0.isEnabled ?? true })
+            (content, last, own, lost) = try Self.solid(given, copies: (body.sceneState?.geometry?.primitiveRepeats ?? []).first { $0.isEnabled ?? true })
             if body.sceneState?.geometry?.scenePrimitives?.isEmpty == false { lost.append("added objects") }
         } else { throw Problem.noFormula(kind) }
         var clearing: Clearing?
@@ -105,6 +105,7 @@ public struct SceneFile: Sendable {
         if case .formula = content { formula = formulas[kind] }
         name = body.name; moves = body.linearRailEffect?.enabled == true
         scene = Scene(nodes: [Node(content, placement: Placement(position: position, scale: size, rotation: simd_normalize(turn)), color: SIMD3(0.9, 0.7, 0.45), reach: around)], clearing: clearing)
+        scene.nodes[0].levelColors = own
         camera = Camera(eye: eye, target: eye - SIMD3(0, 0, 1), fieldOfView: .pi / 3, far: far * size)
         scene.palette = palette(); if let sun = scene.palette?.sun { scene.light = simd_normalize(sun) }
         // The app's own numbers for its lights and grade (makePrecomputedLighting), in the scene's space. What a file
@@ -179,7 +180,7 @@ public struct SceneFile: Sendable {
 
     /// One of the app's plain solids, alone or repeated, at the engine's size: it fits a ball of radius 1, and
     /// a scale at the end of the transforms brings it to its own.
-    fileprivate static func solid(_ values: [Float], copies: SolidCopies?) throws -> (Content, [Transform], [String]) {
+    fileprivate static func solid(_ values: [Float], copies: SolidCopies?) throws -> (Content, [Transform], [Int: SIMD3<Float>], [String]) {
         /// A shape by the mirrors and the corner its faces look at, and the ball around it for a size of 1. nil mirrors fit all.
         typealias Shape = (group: MirrorGroup?, shape: PolytopeRepeat.Shape, radius: Float)
         func shape(_ kind: String, _ a: Float, _ b: Float) -> Shape? {
@@ -197,19 +198,24 @@ public struct SceneFile: Sendable {
         }
         let kinds = [0: "sphere", 1: "box", 3: "octahedron", 4: "mandelboxSeed", 10: "tetrahedron", 11: "icosahedron", 12: "dodecahedron", 13: "mandelbulbSeed", 23: "rhombicDodecahedron"], number = Int(values[0].rounded())
         guard let kind = kinds[number], let scene = shape(kind, values[1], values[2]) else { throw Problem.noFormula("plain solid \(number)") }
-        var lost = values[3] > 0.5 ? ["Hollow"] : [], shapes = [scene], levels: [PolytopeRepeat.Level] = [], gaps: [Float] = [], drawn = [true]
+        var lost = values[3] > 0.5 ? ["Hollow"] : [], shapes = [scene], levels: [PolytopeRepeat.Level] = [], gaps: [Float] = [], drawn = [true], colors: [Int: SIMD3<Float>] = [:]
         func lose(_ what: String) { if !lost.contains(what) { lost.append(what) } }
         if let c = copies {
             let rules = c.rules ?? [], last = Int(c.levels.rounded(.up)), first = min(c.showFrom ?? 0, last)
             func rule(_ k: Int) -> SolidCopies.Rule { k < rules.count ? rules[k] : .init() }
             func isDrawn(_ k: Int) -> Bool { k >= first && (rule(k).mode ?? "draw") == "draw" }
             drawn = [isDrawn(0)]
-            if drawn[0], rule(0).colour != nil { lose("a level's own colour") }
+            // Its own colour stands in for the gradient, so a place on the gradient no longer counts.
+            func ownColour(_ r: SolidCopies.Rule) -> SIMD3<Float>? { r.ownColour.flatMap { $0.count == 3 ? SIMD3($0[0], $0[1], $0[2]) : nil } }
+            colors[0] = ownColour(rule(0))
+            if drawn[0], rule(0).colour != nil, colors[0] == nil { lose("a level's own colour") }
             if c.isKepler == true { lose("Kepler's solids") }
             if c.levels != Float(last) { lose("a part-grown level") }
             for k in stride(from: 1, through: last, by: 1) where rule(k).mode != "skip" {
                 let r = rule(k), on = r.polytope ?? c.polytope
-                if isDrawn(k), r.colour != nil { lose("a level's own colour") }
+                // Skipped levels are not among the engine's, so its numbers can be lower than the app's.
+                colors[levels.count + 1] = ownColour(r)
+                if isDrawn(k), r.colour != nil, ownColour(r) == nil { lose("a level's own colour") }
                 // Corners, edges and faces, by the mirrors' corners.
                 let polytopes: [String: (MirrorGroup, [Int])] = ["tetrahedron": (.tetrahedron, [0, 1, 2]), "cube": (.cube, [0, 1, 2]), "octahedron": (.cube, [2, 1, 0]), "icosahedron": (.icosahedron, [0, 1, 2]), "dodecahedron": (.icosahedron, [2, 1, 0])]
                 guard let (group, places) = polytopes[on], let place = ["corners", "edges", "faces"].firstIndex(of: r.position ?? c.position) else { lose("copies on a \(on)"); break }
@@ -234,7 +240,7 @@ public struct SceneFile: Sendable {
         // The app's icosahedron is a quarter turn from the engine's. A cube's mirrors stay as they are, but a tetrahedron's do not.
         let groups = Set(made.levels.map(\.group)), turns = groups.contains(.icosahedron)
         if turns, groups.contains(.tetrahedron) { lose("an icosahedron with a tetrahedron") }
-        return (.polytopeRepeat(made), [turns ? Transform(.similarity(scale: 1 / scene.radius, rotation: simd_quatf(angle: .pi / 2, axis: SIMD3(0, 0, 1)), move: .zero)) : Transform(.scale(1 / scene.radius))], lost)
+        return (.polytopeRepeat(made), [turns ? Transform(.similarity(scale: 1 / scene.radius, rotation: simd_quatf(angle: .pi / 2, axis: SIMD3(0, 0, 1)), move: .zero)) : Transform(.scale(1 / scene.radius))], colors, lost)
     }
 
     /// Scenes are gzipped, or plain JSON. Foundation unpacks what is between gzip's header and its 8-byte end.
@@ -257,7 +263,7 @@ private struct Anything: Decodable {}
 public struct SolidCopies: Decodable, Sendable {
     public init(json: Data) throws { self = try JSONDecoder().decode(SolidCopies.self, from: json) }
     struct Shape: Decodable { var kind: String, a: Float?, b: Float? }
-    struct Rule: Decodable { var mode: String?, combine: String?, polytope: String?, sides: Int?, position: String?, size: Float?, gap: Float?, turn: Float?, tilt: Float?, blend: Float?, shape: Shape?, colour: Float? }
+    struct Rule: Decodable { var mode: String?, combine: String?, polytope: String?, sides: Int?, position: String?, size: Float?, gap: Float?, turn: Float?, tilt: Float?, blend: Float?, shape: Shape?, colour: Float?, ownColour: [Float]? }
     var isEnabled: Bool?, isKepler: Bool?, polytope: String, position: String, size: Float, gap: Float?, turn: Float?, tilt: Float?, blend: Float?, levels: Float, showFrom: Int?, rules: [Rule]?
 }
 
@@ -266,11 +272,13 @@ public struct SolidShape: Sendable {
     public let content: Content
     /// What brings it to its own size, after any other transforms.
     public let transforms: [Transform]
+    /// The levels with a colour of their own, for `Node.levelColors`.
+    public let levelColors: [Int: SIMD3<Float>]
     /// What it has that the engine does not draw.
     public let missing: [String]
     /// - Parameter values: the kind, two sizes and whether it is hollow, as the app saves them.
     public init(values: [Float], copies: SolidCopies? = nil) throws {
-        (content, transforms, missing) = try SceneFile.solid(values, copies: copies.flatMap { $0.isEnabled ?? true ? $0 : nil })
+        (content, transforms, levelColors, missing) = try SceneFile.solid(values, copies: copies.flatMap { $0.isEnabled ?? true ? $0 : nil })
     }
 }
 
