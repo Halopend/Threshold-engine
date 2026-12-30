@@ -368,9 +368,10 @@ enum ShaderLibrary {
         if (group == \(MirrorGroup.cube.number) || group == \(MirrorGroup.tesseract.number)) { sortSizes(q, false); return; }
         if (group == \(MirrorGroup.tetrahedron.number) || group == \(MirrorGroup.demitesseract.number)) { sortSizes(q, true); return; }
         if (group == \(MirrorGroup.icosahedron.number)) {
-            const float3 n = float3(\(numbers(MirrorGroup.icosahedron.uprightWalls![1]))); float3 a = abs(float3(q.v[0], q.v[1], q.v[2]));
+            // Two of its walls stand on axes, where dropping signs is folding.
+            const float3 n = float3(\(numbers(MirrorGroup.icosahedron.walls[1]))); float3 a = abs(float3(q.v[0], q.v[1], q.v[2]));
             for (int round = 0; round < 3; ++round) a = abs(a - 2.0f * min(dot(a, n), 0.0f) * n);
-            \(MirrorGroup.icosahedron.fromUpright!.enumerated().map { "q.v[\($0.offset)] = dot(a, float3(\(numbers($0.element))));" }.joined(separator: " ")) return;
+            q.v[0] = a.x; q.v[1] = a.y; q.v[2] = a.z; return;
         }
         if (group == \(MirrorGroup.cell24.number)) {   // its other wall is (1, -1, -1, -1) / 2
             sortSizes(q, false); const float k = 0.5f * min(q.v[0] - q.v[1] - q.v[2] - q.v[D - 1], 0.0f);
@@ -385,17 +386,19 @@ enum ShaderLibrary {
         }
     }
     // The same shape as a distance, for comparison.
-    template<int D, int L, ulong GROUPS, ulong TURNS, ulong KINDS> static float chamberDistance(float3 world, constant float* v, thread int& level) {
+    struct NoForms { static float at(int, float3, float, constant float*) { return 1e9f; } };
+    template<int D, int L, ulong GROUPS, ulong TURNS, ulong KINDS, class FORMS = NoForms> static float chamberDistance(float3 world, constant float* v, thread int& level) {
         level = 0;   // every level is measured: looking for a reason to stop costs more
         Vec<D> q = lift<D>(world, 1, 1, v + 1); float s = 1, best = 1e9f;
         #pragma unroll
         for (int k = 0; k <= L; ++k) {
             // Which polytope a level has is compiled in, so only its own folds are left.
             const Chamber<D> c = frameAt<D, 0>(v, k); const int group = int(GROUPS >> (3 * k)) & 7;
-            foldPoint(q, group);
-            // What a level draws is compiled in as well, two bits each: nothing, a ball, a cube, any other solid. Asked of
+            // What a level draws is compiled in as well, three bits each: nothing, a ball, a cube, any other solid, a form. Asked of
             // the values, every level measured all of them and kept one: a quarter of the work where few levels draw.
-            const int kind = int(KINDS >> (2 * k)) & 3; float x = 1e9f;
+            const int kind = int(KINDS >> (3 * k)) & 7; float x = 1e9f;
+            if (kind == 4) x = FORMS::at(k, float3(q.v[0], q.v[1], q.v[2]), s, c.plane);   // before the fold: it need not have the mirrors
+            foldPoint(q, group);
             if (kind == 2) {
                 // A cube, edges and corners included, not only its nearest face: longer steps.
                 float out = 0; for (int i = 0; i < D; ++i) { const float a = max(q.v[i] - c.height * s, 0.0f); out += a * a; }

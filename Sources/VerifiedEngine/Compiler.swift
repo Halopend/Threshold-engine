@@ -32,7 +32,7 @@ public enum SceneCompiler {
     public static func compile(_ scene: Scene, strategy: Strategy = .solved, isExact: Bool = false, isLocked: Bool = false, sharesPassing: Bool = false, fixesPasses: Bool = false) -> CompiledScene {
         let numbers = isLocked ? "kLocked" : "a.v", shares = scene.readsSteps ? 2 : sharesPassing && scene.readsPassing ? 1 : 0
         var layout: [NodeID: Range<Int>] = [:], next = 0
-        var functions: [String: String] = [:], preludes: [String] = [], solve = "", occlude = "", march = "", blocks = "", rest = "", bent = "", bentHits = "", hasMarched = false, tears = false, orbits = "", alongside = ""
+        var functions: [String: String] = [:], forms = "", preludes: [String] = [], solve = "", occlude = "", march = "", blocks = "", rest = "", bent = "", bentHits = "", hasMarched = false, tears = false, orbits = "", alongside = ""
         // A formula's function, or one that hands it the number of passes its values hold now. Named after the other, so it sorts after it.
         func function(_ f: Formula) -> String {
             guard fixesPasses, let at = f.count, at < f.values.count, f.values[at] >= 0, f.values[at] < 1e6 else { return f.function }
@@ -63,7 +63,8 @@ public enum SceneCompiler {
                 switch node.content {
                 case .cubeRepeat(let r): shape = "cubeDistance<\(r.dimension), \(r.levels), \(r.shape.rawValue)>(m.p, \(numbers) + \(at), level)"
                 case .polytopeRepeat(let r):
-                    shape = "\(distance(r))(m.p, \(numbers) + \(at), level)"
+                    if r.hasForms { forms += self.forms(r, index) }
+                    shape = "\(distance(r, index))(m.p, \(numbers) + \(at), level)"
                     if isSolved {
                         bent += "FOLDED(folded\(index), \(bends), \(outside(r)), \(v), \(numbers) + \(at), \(walk(r)))\n"
                         bentHits += "    { SolvedHit h = folded\(index)(o, d, from, min(limit, best.t), a); if (h.t < best.t) { best = h; owner = \(index) | h.level << 24; } }\n"
@@ -86,12 +87,13 @@ public enum SceneCompiler {
                     march += "    { int level = 0; float e = cubeDistance\(shape)(p, \(v), level); if (e < best) { best = e; owner = \(index) | level << 24; } }\n"; hasMarched = true
                 }
             case .polytopeRepeat(let r):
+                if r.hasForms { forms += self.forms(r, index) }
                 if strategy == .solved {
                     solve += "    { SolvedHit h = \(walk(r))(o, d, best.t, \(v)); if (h.t < best.t) { best = h; owner = \(index) | h.level << 24; } }\n"
                     occlude += "    if (\(walk(r, normal: "false"))(o, d, 1e9f, \(v)).t < 1e9f) return true;\n"
-                    alongside += "    best = min(best, \(distance(r))(p, \(v), level));\n"
+                    alongside += "    best = min(best, \(distance(r, index))(p, \(v), level));\n"
                 } else {
-                    march += "    { int level = 0; float e = \(distance(r))(p, \(v), level); if (e < best) { best = e; owner = \(index) | level << 24; } }\n"; hasMarched = true
+                    march += "    { int level = 0; float e = \(distance(r, index))(p, \(v), level); if (e < best) { best = e; owner = \(index) | level << 24; } }\n"; hasMarched = true
                 }
             case .solid(let s):
                 let faces = "<\(s.normals.count)>"
@@ -111,6 +113,8 @@ public enum SceneCompiler {
             if !isSolved { rest += march.dropFirst(before.count) }
             next += words
         }
+        // Every form of the scene once, whichever nodes and levels have it.
+        let kinds = Set(scene.nodes.flatMap { n in if case .polytopeRepeat(let r) = n.content { (0...r.levels.count).compactMap { r.form(ofFrame: $0)?.kind } } else { [FormKind]() } }).sorted { $0.rawValue < $1.rawValue }
         let count = max(next, 1), stepped = steps(scene)
         // Only the first node is there, and its words are the first.
         let own = stepped.map { f, _ in """
@@ -143,6 +147,8 @@ public enum SceneCompiler {
         \(bent.isEmpty ? "" : ShaderLibrary.folds + "\n" + bent)
         \(preludes.joined(separator: "\n"))
         \(functions.sorted { $0.key < $1.key }.map(\.value).joined(separator: "\n"))
+        \(kinds.map(\.source).joined(separator: "\n"))
+        \(forms)
         static SolvedHit solveAll(float3 o, float3 d, constant Arena& a, thread int& owner) {
             SolvedHit best = { 1e9f, float3(0) }; owner = -1;
         \(solve)    return best;
@@ -194,7 +200,7 @@ public enum SceneCompiler {
 
     /// Solved, where that is wanted and either faster or asked for.
     private static func best(_ wanted: Strategy, for content: Content, isExact: Bool) -> Strategy {
-        if case .polytopeRepeat(let r) = content, !isExact, !r.levels.isEmpty, !r.isCornerCubes { return .marched }
+        if case .polytopeRepeat(let r) = content, r.hasForms || !isExact && !r.levels.isEmpty && !r.isCornerCubes { return .marched }
         return wanted
     }
 
@@ -202,10 +208,16 @@ public enum SceneCompiler {
     private static func walk(_ r: PolytopeRepeat, normal: String = "true") -> String {
         r.isCornerCubes ? "cornerWalk<\(r.dimension), \(r.levels.count), \(normal)>" : "chamberWalk\(chamberShape(r).dropLast()), \(normal)>"
     }
-    private static func distance(_ r: PolytopeRepeat) -> String {
+    private static func distance(_ r: PolytopeRepeat, _ index: Int) -> String {
         // Levels after the last one drawn find nothing nearer: the loop need not reach them.
         let last = (0...r.levels.count).last { r.shape(ofFrame: $0) != .none } ?? 0
-        return r.isCornerCubes ? "cornerDistance<\(r.dimension), \(last), \((0...r.levels.count).reduce(UInt64(0)) { $0 | (r.shape(ofFrame: $1) != .none ? 1 << UInt64($1) : 0) })ul>" : "chamberDistance<\(r.dimension), \(r.levels.count), \(groupsShape(r)), \(r.levels.indices.reduce(UInt64(0)) { $0 | (r.levels[$1].turn != 0 || r.levels[$1].tilt != 0 ? 1 << UInt64($1) : 0) })ul, \(kindsShape(r))>"
+        return r.isCornerCubes ? "cornerDistance<\(r.dimension), \(last), \((0...r.levels.count).reduce(UInt64(0)) { $0 | (r.shape(ofFrame: $1) != .none ? 1 << UInt64($1) : 0) })ul>" : "chamberDistance<\(r.dimension), \(r.levels.count), \(groupsShape(r)), \(r.levels.indices.reduce(UInt64(0)) { $0 | (r.levels[$1].turn != 0 || r.levels[$1].tilt != 0 ? 1 << UInt64($1) : 0) })ul, \(kindsShape(r))\(r.hasForms ? ", Forms\(index)" : "")>"
+    }
+    /// What the levels of a repeat draw that have a form: at a point in the copy's own frame, for its size.
+    private static func forms(_ r: PolytopeRepeat, _ index: Int) -> String {
+        let cases = (0...r.levels.count).compactMap { k in r.form(ofFrame: k).map { f in
+            "case \(k): return \(f.kind.rawValue)(p, v[0] * s, v[1]\(f.kind.secondIsLength ? " * s" : ""));" } }
+        return "struct Forms\(index) { static float at(int k, float3 p, float s, constant float* v) { switch (k) { \(cases.joined(separator: " ")) } return 1e9f; } };\n"
     }
     /// How far `q` is from its container, at least. Only for a repeat without a placement of its own.
     private static func outside(_ r: PolytopeRepeat) -> String {
@@ -221,13 +233,14 @@ public enum SceneCompiler {
         return "<\(r.dimension), \(r.levels.count), \(groups.count == 1 ? groups.first!.number : 0)>"
     }
 
-    /// What every level draws, two bits each: nothing, a ball, the cube of a cube's or a tesseract's mirrors, any other solid.
+    /// What every level draws, three bits each: nothing, a ball, the cube of a cube's or a tesseract's mirrors, any other solid, a form.
     private static func kindsShape(_ r: PolytopeRepeat) -> String {
         let kinds = (0...r.levels.count).map { k -> UInt64 in
+            if r.form(ofFrame: k) != nil { return 4 }
             let plane = r.plane(ofFrame: k), group = r.group(ofFrame: k), isCube = (group == .cube || group == .tesseract) && Float(plane.normal[0]) > 0.9999
             return Float(plane.height) > 0 ? (isCube ? 2 : 3) : Float(plane.height) == 0 ? 1 : 0
         }
-        return "\(kinds.indices.reduce(UInt64(0)) { $0 | kinds[$1] << (2 * UInt64($1)) })ul"
+        return "\(kinds.indices.reduce(UInt64(0)) { $0 | kinds[$1] << (3 * UInt64($1)) })ul"
     }
 
     /// The polytope of every level, three bits each.
@@ -239,7 +252,7 @@ public enum SceneCompiler {
             if !node.transforms.isEmpty { return SIMD4(node.placement.position, node.ball * node.placement.scale) }
             let strategy = best(wanted, for: node.content, isExact: isExact)
             switch node.content {
-            case .formula(let f): return SIMD4(node.placement.position, f.container * node.placement.scale)
+            case .formula(let f): return SIMD4(node.placement.position, node.container(f) * node.placement.scale)
             case .cubeRepeat(let c) where strategy == .marched: return SIMD4(node.placement.position, Float(containers(c)[0]) * node.placement.scale)
             case .solid(let s) where strategy == .marched:
                 return SIMD4(node.placement.position, Float(s.reach) * node.placement.scale)
@@ -329,7 +342,7 @@ public enum SceneCompiler {
                 return size > 1e-9 ? [l.x / size, l.y / size, l.z / size, height / size].map(Float.init) : [0, 0, 0, height >= 0 ? 1 : -1]
             }
         case .formula(let f):
-            return placed(node.placement, container: f.container, step: f.step) + f.values
+            return placed(node.placement, container: node.container(f), step: f.step) + f.values
         case .polytopeRepeat(let r):
             return ([scale] + rows(r.dimension, slice(r.dimension, r.sliceTurns), r.sliceOffset, turn, shift) + (r.isCornerCubes ? r.cornerWords() : r.words())).map(Float.init)
         case .cubeRepeat(let c):
@@ -343,12 +356,13 @@ public enum SceneCompiler {
 
 private extension Node {
     /// A solid repeat behind mirrors and similarities can be solved piece by piece. (folded_solve)
-    var canBeSolvedThroughFolds: Bool { if case .polytopeRepeat = content { !transforms.isEmpty && transforms.allSatisfy(\.map.keepsRaysStraight) } else { false } }
+    var canBeSolvedThroughFolds: Bool { if case .polytopeRepeat(let r) = content { !r.hasForms && !transforms.isEmpty && transforms.allSatisfy(\.map.keepsRaysStraight) } else { false } }
+    func container(_ f: Formula) -> Float { f.container.isFinite ? f.container : reach }
     /// What a node with transforms is cut to.
     var ball: Float {
         let own: Double
         switch content {
-        case .formula(let f): return f.container
+        case .formula(let f): return container(f)
         case .solid(let s): own = s.reach
         case .cubeRepeat(let c): own = SceneCompiler.containers(c)[0]
         case .polytopeRepeat(let r): own = r.containers[0]

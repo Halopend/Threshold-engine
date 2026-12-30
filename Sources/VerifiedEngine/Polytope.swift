@@ -16,7 +16,7 @@ public enum MirrorGroup: String, CaseIterable, Sendable {
         let lists: [[Double]] = switch self {
         case .tetrahedron: [[0, 1, -1], [1, -1, 0], [0, 1, 1]]
         case .cube: [[0, 0, 1], [0, 1, -1], [1, -1, 0]]
-        case .icosahedron: [[phi - 1, -phi, 1], [1 - phi, phi, 1], [1, 1 - phi, -phi]]
+        case .icosahedron: [[1, 0, 0], [-1, -phi, phi - 1], [0, 1, 0]]
         case .tesseract: [[0, 0, 0, 1], [0, 0, 1, -1], [0, 1, -1, 0], [1, -1, 0, 0]]
         case .demitesseract: [[0, 0, 1, -1], [0, 0, 1, 1], [0, 1, -1, 0], [1, -1, 0, 0]]
         case .cell24: [[0, 0, 0, 2], [0, 0, 2, -2], [1, -1, -1, -1], [0, 2, -2, 0]]
@@ -33,7 +33,6 @@ public enum MirrorGroup: String, CaseIterable, Sendable {
     var uprightWalls: [[Double]]? {
         let phi = (1 + 5.0.squareRoot()) / 2
         switch self {
-        case .icosahedron: return [[0, 1, 0], [-phi / 2, -0.5, (phi - 1) / 2], [1, 0, 0]]
         case .cell120: return [[-0.5, -phi / 2, 0, (phi - 1) / 2], [1, 0, 0, 0], [0, 1, 0, 0], [-0.5, 0, (phi - 1) / 2, -phi / 2]]
         default: return nil
         }
@@ -86,8 +85,8 @@ func dot(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).reduce(0) { $0 + $1
 /// are structure; polytopes, sites, turns and shapes are values.
 public struct PolytopeRepeat: Sendable {
     /// A ball, the solid whose faces look at one corner of the chamber, or nothing: later levels still
-    /// grow on a level that is not drawn.
-    public enum Shape: Hashable, Sendable { case ball, solid(corner: Int), none }
+    /// grow on a level that is not drawn. Or a form, in 3D, which stands upright whatever the polytope and has no end of its own.
+    public enum Shape: Hashable, Sendable { case ball, solid(corner: Int), none, form(Form) }
     public struct Level: Sendable {
         public var group: MirrorGroup
         /// Which corner of the chamber the copies sit on.
@@ -119,10 +118,15 @@ public struct PolytopeRepeat: Sendable {
     /// The frame of level `k` folds by the polytope of the copies that sit on it; the last by its own.
     func group(ofFrame k: Int) -> MirrorGroup { levels.isEmpty ? .cube : levels[min(k, levels.count - 1)].group }
     func shape(ofFrame k: Int) -> Shape { k == 0 ? shape : levels[k - 1].shape }
+    /// The form that frame `k` draws, if it does.
+    func form(ofFrame k: Int) -> Form? { if case .form(let f) = shape(ofFrame: k) { f } else { nil } }
+    /// Forms have no planes for a ray to meet, so a repeat with one is marched.
+    var hasForms: Bool { (0...levels.count).contains { form(ofFrame: $0) != nil } }
 
     /// In the chamber a solid is one plane: its direction, and a height that makes the solid fit a ball
-    /// of radius 1. Height 0 stands for the ball, and -1 for nothing.
+    /// of radius 1. Height 0 stands for the ball, and -1 for nothing. A form has its two sizes there.
     func plane(ofFrame k: Int) -> (normal: [Double], height: Double) {
+        if let f = form(ofFrame: k)?.fitted { return ([Double(f.a), Double(f.b)] + [Double](repeating: 0, count: dimension - 2), 1) }
         let corners = group(ofFrame: k).corners
         guard case .solid(let c) = shape(ofFrame: k) else { return (corners[0], shape(ofFrame: k) == .none ? -1 : 0) }
         let u = corners[min(c, corners.count - 1)]
@@ -157,6 +161,7 @@ public struct PolytopeRepeat: Sendable {
     /// How far out the copies of level `k` just touch what they sit on, in parent sizes. A shape not drawn counts as a ball.
     public func touching(_ k: Int) -> Float {
         func reach(_ frame: Int, _ direction: [Double]) -> Double {
+            if let f = form(ofFrame: frame)?.fitted { return Double(f.contact(SIMD3(Float(direction[0]), Float(direction[1]), Float(direction[2])))) }
             let plane = plane(ofFrame: frame), walls = group(ofFrame: frame).walls; guard plane.height > 0 else { return 1 }
             var u = direction, moved = true   // its face there is the one of the chamber `direction` folds to
             while moved { moved = false; for w in walls { let a = dot(u, w); if a < -1e-12 { u = zip(u, w).map { $0 - 2 * a * $1 }; moved = true } } }

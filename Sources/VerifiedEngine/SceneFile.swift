@@ -193,10 +193,14 @@ public struct SceneFile: Sendable {
             case "tetrahedron": (.tetrahedron, .solid(corner: 2), size * Float(3).squareRoot())
             case "dodecahedron": (.icosahedron, .solid(corner: 0), size * reach)
             case "icosahedron": (.icosahedron, .solid(corner: 2), size * reach)
-            default: nil
+            default: FormKind(rawValue: kind == "box" ? "roundedBox" : kind).flatMap { k in
+                let form = Form(k, a, b); return k.isEndless ? nil : (nil, .form(form), form.reach) }
             }
         }
-        let kinds = [0: "sphere", 1: "box", 3: "octahedron", 4: "mandelboxSeed", 10: "tetrahedron", 11: "icosahedron", 12: "dodecahedron", 13: "mandelbulbSeed", 23: "rhombicDodecahedron"], number = Int(values[0].rounded())
+        let kinds = [0: "sphere", 1: "box", 3: "octahedron", 4: "mandelboxSeed", 10: "tetrahedron", 11: "icosahedron", 12: "dodecahedron", 13: "mandelbulbSeed", 23: "rhombicDodecahedron",
+                     2: "torus", 5: "capsule", 6: "cylinder", 7: "cone", 8: "hexagonalPrism", 9: "pyramid", 14: "boxFrame", 15: "infiniteCross", 16: "slab", 17: "ellipsoid", 18: "superquadric", 19: "link", 20: "gyroid", 21: "schwarzP", 22: "cuboctahedron", 24: "stellatedOctahedron"], number = Int(values[0].rounded())
+        // An endless one stays alone, as in the app.
+        if let name = kinds[number], let kind = FormKind(rawValue: name), kind.isEndless { return (.formula(Form(kind, values[1], values[2]).formula()), [], [:], values[3] > 0.5 ? ["Hollow"] : []) }
         guard let kind = kinds[number], let scene = shape(kind, values[1], values[2]) else { throw Problem.noFormula("plain solid \(number)") }
         var lost = values[3] > 0.5 ? ["Hollow"] : [], shapes = [scene], levels: [PolytopeRepeat.Level] = [], gaps: [Float] = [], drawn = [true], colors: [Int: SIMD3<Float>] = [:]
         func lose(_ what: String) { if !lost.contains(what) { lost.append(what) } }
@@ -237,10 +241,7 @@ public struct SceneFile: Sendable {
         for k in gaps.indices { made.levels[k].distance = made.touching(k) * (1 + gaps[k]) }
         if !drawn[0] { made.shape = .none }
         for k in gaps.indices where !drawn[k + 1] { made.levels[k].shape = .none }
-        // The app's icosahedron is a quarter turn from the engine's. A cube's mirrors stay as they are, but a tetrahedron's do not.
-        let groups = Set(made.levels.map(\.group)), turns = groups.contains(.icosahedron)
-        if turns, groups.contains(.tetrahedron) { lose("an icosahedron with a tetrahedron") }
-        return (.polytopeRepeat(made), [turns ? Transform(.similarity(scale: 1 / scene.radius, rotation: simd_quatf(angle: .pi / 2, axis: SIMD3(0, 0, 1)), move: .zero)) : Transform(.scale(1 / scene.radius))], colors, lost)
+        return (.polytopeRepeat(made), [Transform(.scale(1 / scene.radius))], colors, lost)
     }
 
     /// Scenes are gzipped, or plain JSON. Foundation unpacks what is between gzip's header and its 8-byte end.
