@@ -234,8 +234,8 @@ public struct SceneFile: Sendable {
                 levels.append(.init(group: group, corner: places[place], ratio: (r.size ?? c.size) * own.radius / shapes.last!.radius, shape: own.shape)); shapes.append(own); gaps.append(r.gap ?? c.gap ?? 0); drawn.append(isDrawn(k))
             }
         }
-        // Alone, a solid still takes its faces from a polytope: that of copies which are not drawn.
-        if levels.isEmpty { levels = [.init(group: scene.group ?? .cube, corner: 0, distance: 0, shape: .none)] }
+        // Alone, a solid still takes its faces from a polytope: that of copies which are not drawn. A form has no need of one.
+        if case .form = scene.shape {} else if levels.isEmpty { levels = [.init(group: scene.group ?? .cube, corner: 0, distance: 0, shape: .none)] }
         var made = PolytopeRepeat(shape: scene.shape, levels: levels)
         for k in shapes.indices { if let group = shapes[k].group, group != made.group(ofFrame: k) { lose("a solid on a polytope with other mirrors") } }
         for k in gaps.indices { made.levels[k].distance = made.touching(k) * (1 + gaps[k]) }

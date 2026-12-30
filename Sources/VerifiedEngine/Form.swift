@@ -117,6 +117,8 @@ public struct Form: Hashable, Sendable {
 
     /// An endless one as a formula, cut where its node ends.
     func formula() -> Formula {
-        Formula(function: "\(kind.rawValue)Alone", source: "\(kind.source)\nstatic float \(kind.rawValue)Alone(float3 p, constant float* v) { return \(kind.rawValue)(p, v[0], v[1]); }", values: [a, b], container: .infinity, guarantee: .safe, isCut: true)
+        let name = "\(kind.rawValue)Alone"
+        return Formula(function: name, source: "\(kind.source)\nstatic float \(name)(float3 p, constant float* v) { return \(kind.rawValue)(p, v[0], v[1]); }\nstatic float3 \(name)Orbit(float3 p, constant float*, int) { return fromMiddle(p); }",
+                       values: [a, b], container: .infinity, guarantee: .safe, isCut: true, orbit: name + "Orbit")
     }
 }

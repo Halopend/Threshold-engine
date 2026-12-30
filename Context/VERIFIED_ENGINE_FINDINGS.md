@@ -40,6 +40,7 @@ What was measured while building the engine in `Engine/`, in the order it was fo
 - [Collapsing a chain on the CPU (2026-12-26)](#collapsing-a-chain-on-the-cpu-2026-12-26)
 - [Shade from a grid of distances (2026-12-26)](#shade-from-a-grid-of-distances-2026-12-26)
 - [A scene behind mirrors (2026-12-27)](#a-scene-behind-mirrors-2026-12-27)
+- [The app's other plain shapes (2026-12-29)](#the-apps-other-plain-shapes-2026-12-29)
 
 ## Entries
 
@@ -545,7 +546,7 @@ The app found shorter ways into a chamber for its own repeats. The engine now us
 | Cube, tesseract | Drop the signs and sort |
 | Tetrahedron, demitesseract | The same, and the smallest keeps the sign of the product |
 | 24-cell | Drop the signs and sort, one more mirror, and again |
-| Icosahedron | In a chamber whose walls stand along the axes: drop the signs, then three rounds of one mirror. One of the group's own motions brings it back |
+| Icosahedron | In a chamber whose walls stand along the axes: drop the signs, then three rounds of one mirror. Since 2026-12-29 its own chamber is that one, so nothing has to be brought back |
 | 120-cell | The same with two mirrors, seven rounds |
 
 Three more things helped:
@@ -880,3 +881,13 @@ Mirrors that meet on a line through the viewer's head, so that both eyes see one
 - **Lights are not mirrored,** so the slices are lit from different sides.
 - **The light's map is not made:** its rays are straight, and mirrors that follow a head would have it made again for every frame.
 - **The line need not go through the viewer.** Mirrors may stay in place while the viewer walks off. Room cleared around the viewer is then cleared in every image too. At half size, 0.3 and 1 units off the line, Dancing Math costs 45 to 49% more than without mirrors, and the other scenes between 59% less and 21% more, mostly by what comes into view.
+
+### The app's other plain shapes (2026-12-29)
+
+**Built:** thirteen forms that no mirrors make (rounded box, torus, capsule, cylinder, cone, hexagonal prism, pyramid, box frame, ellipsoid, superquadric, chain link, cuboctahedron, stella octangula), alone or as any level of a repeat, and four endless ones (infinite cross, slab, gyroid, Schwarz P), which stay alone. A form is measured before the fold of its frame, so it needs none of the mirrors. A box frame, an infinite cross and a stella octangula take one distance after sorting, where the app takes three or two.
+
+**The icosahedron's mirrors now stand as the app's.** They were a quarter turn away, and only a repeat with nothing but those mirrors could make up for it. After a level on another solid, copies stood in the wrong places. Its chamber has two walls on axes, so the short fold needs no turn back.
+
+**Checked** ray by ray against which points each shape holds, alone, folded, and repeated on the corners, edges and faces of all five solids. The app draws the same shapes and colours in both engines, but its thin parts come out thicker in the Standard Engine, where Cone Marching is on.
+
+**Timed** on the M1 Pro at 1920 x 1080, *Start Again* (a box frame, five levels), five launches after a warm-up: 1.7 ms against the Standard Engine's 1.8. The first scene of a launch took 4.7 on a GPU that was still slow: time nothing before it is warm.

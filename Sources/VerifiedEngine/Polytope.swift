@@ -124,9 +124,10 @@ public struct PolytopeRepeat: Sendable {
     var hasForms: Bool { (0...levels.count).contains { form(ofFrame: $0) != nil } }
 
     /// In the chamber a solid is one plane: its direction, and a height that makes the solid fit a ball
-    /// of radius 1. Height 0 stands for the ball, and -1 for nothing. A form has its two sizes there.
+    /// of radius 1. Height 0 stands for the ball, and -1 for nothing. A form has its two sizes there, and the ball it had
+    /// to be made smaller for, which a palette measures in.
     func plane(ofFrame k: Int) -> (normal: [Double], height: Double) {
-        if let f = form(ofFrame: k)?.fitted { return ([Double(f.a), Double(f.b)] + [Double](repeating: 0, count: dimension - 2), 1) }
+        if let form = form(ofFrame: k) { let f = form.fitted; return ([f.a, f.b, form.reach].map(Double.init) + [Double](repeating: 0, count: dimension - 3), 1) }
         let corners = group(ofFrame: k).corners
         guard case .solid(let c) = shape(ofFrame: k) else { return (corners[0], shape(ofFrame: k) == .none ? -1 : 0) }
         let u = corners[min(c, corners.count - 1)]

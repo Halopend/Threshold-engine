@@ -125,6 +125,21 @@ struct FormTests {
         }
     }
 
+    @Test("A palette colours a form by the way to its middle, at its own size, whatever is in front of it", arguments: ["", #"{"type":12,"axis":[1,0,0],"strength":1,"p1":-1,"p2":0}"#], [0, 2])
+    func palette(warp: String, levels: Int) throws {
+        let copies = levels == 0 ? "" : #"{"polytope":"cube","position":"faces","size":0.45,"gap":1,"levels":\#(levels)}"#
+        var scene = try Self.scene(5, 0.4, 0.15, copies, warp).scene, palette = Palette(); let eye = SIMD3<Float>(0.3, 0.2, 2.4)
+        palette.stops = [SIMD4(1, 0, 0, 0), SIMD4(0, 0, 1, 1)]; palette.mapping = .trap; scene.palette = palette
+        try renderer.render(scene, camera: Camera(eye: eye, fieldOfView: 0.8), width: 200, height: 200)
+        let records = renderer.records.contents().bindMemory(to: Record.self, capacity: 40000), picture = renderer.picture.contents().bindMemory(to: SIMD4<UInt8>.self, capacity: 40000)
+        let f = -simd_normalize(eye), r = simd_normalize(simd_cross(f, SIMD3(0, 1, 0))), u = simd_cross(r, f), px = 2 * tan(Float(0.4)) / 200; var near = 0, far = 0
+        for i in 0..<40000 where records[i].owner == 0 && records[i].level == 0 {   // a capsule, red at its middle and bluer at its ends. A mirror's image of it is further off
+            let d = simd_normalize(f + (Float(i % 200) - 99.5) * px * r - (Float(i / 200) - 99.5) * px * u), away = simd_length(eye + records[i].t * d), c = picture[i]
+            if away < 0.25 { near += 1; #expect(c.x > c.z) } else if away > 0.52, away < 0.6 { far += 1; #expect(c.z >= c.x) }
+        }
+        #expect(near > 50 && far > 20, "\(near) near, \(far) far")
+    }
+
     @Test("Sizing a form or moving its copies does not compile, a level's colour is its own, and asking for exact edges still draws it")
     func values() throws {
         func node(_ b: Float, _ distance: Float) -> Node { Node(.polytopeRepeat(PolytopeRepeat(shape: .form(Form(.boxFrame, 1, b)), levels: [.init(group: .cube, corner: 2, distance: distance, ratio: 0.45, shape: .form(Form(.boxFrame, 1, b)))]))) }

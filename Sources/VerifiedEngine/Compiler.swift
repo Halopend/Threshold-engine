@@ -188,9 +188,17 @@ public enum SceneCompiler {
         return (f, steps)
     }
 
-    /// What a palette colours by, at a point of node `index`. A repeat's level is in the hit record already.
+    /// What a palette colours by, at a point of node `index`. A repeat's level is in the hit record already, and one that grows from a
+    /// form is coloured by the way to its middle as well.
     private static func orbit(_ node: Node, _ index: Int, words: String, at start: Int) -> String {
-        guard case .formula(let f) = node.content, let name = f.orbit else { return "" }
+        let name: String, isPlaced: Bool
+        switch node.content {
+        case .formula(let f): guard let orbit = f.orbit else { return "" }; name = orbit; isPlaced = true
+        case .polytopeRepeat(let r): guard r.form(ofFrame: 0) != nil else { return "" }; name = "formOrbit"; isPlaced = false
+        default: return ""
+        }
+        // Its own rows hold its placement.
+        if !isPlaced, node.transforms.isEmpty { return "    case \(index): return formOrbit(p, \(words)\(start), passes);\n" }
         var at = start + placedWords, maps = ""
         for t in node.transforms.merged { let m = t.map.packed(amount: t.amount); maps += "m = \(m.function)(m, \(words)\(at)\(t.map.usesStart ? ", from" : "")); "; at += m.words.count }
         let start = "constant float* w = \(words)\(start); "

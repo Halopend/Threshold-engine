@@ -386,6 +386,10 @@ enum ShaderLibrary {
         }
     }
     // The same shape as a distance, for comparison.
+    // For a palette: how far a point is from the middle of the repeat, up to 1, no passes, and its angle. In the units of the form
+    // in the first frame, whose ball is the last of its numbers.
+    static float3 fromMiddle(float3 p) { return float3(min(length(p), 1.0f), 0.0f, atan2(p.y, p.x) * 0.15915494f + 0.5f); }
+    static float3 formOrbit(float3 p, constant float* v, int) { const Vec<3> q = lift<3>(p, 1, 1, v + 1); return fromMiddle(v[1 + 12 + 9 + 2] * float3(q.v[0], q.v[1], q.v[2])); }
     struct NoForms { static float at(int, float3, float, constant float*) { return 1e9f; } };
     template<int D, int L, ulong GROUPS, ulong TURNS, ulong KINDS, class FORMS = NoForms> static float chamberDistance(float3 world, constant float* v, thread int& level) {
         level = 0;   // every level is measured: looking for a reason to stop costs more
