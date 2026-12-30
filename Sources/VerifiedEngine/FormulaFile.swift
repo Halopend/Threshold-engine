@@ -123,8 +123,23 @@ public struct FormulaFile: Sendable, Identifiable {
         // `v[27...29]` is the eye, `v[30]` the reach, `v[31]` is 1 / log(rate), or 0 for the same number everywhere, and `v[32]` the most to add.
         static float \(name)(float3 p, constant float* v) {
             if (v[31] <= 0.0f) return \(name)(p, v, int(v[0]));
-            const float nearer = v[30] / max(distance(p, float3(v[27], v[28], v[29])), 1e-20f);
-            return \(name)(p, v, int(v[0]) + int(clamp(floor(log(nearer) * v[31] + 0.5f), 0.0f, v[32])));
+            const float d = max(distance(p, float3(v[27], v[28], v[29])), 1e-20f);
+            const int most = int(v[32]), here = int(clamp(floor(log(v[30] / d) * v[31] + 0.5f), 0.0f, v[32]));
+            float e = \(name)(p, v, int(v[0]) + here);
+            // A distance clears only the shape its own number of iterations makes, and that number holds between two spheres
+            // about the eye. A step that would pass one of them is held to it, or to the distance of the number beyond it where
+            // that is longer: so it is the least of the distances of every number its ball reaches.
+            for (int i = here; i > 0 && e > 0.0f; --i) {   // outwards, to fewer
+                const float sphere = v[30] * exp((0.5f - float(i)) / v[31]) - d;
+                if (e <= sphere) break;
+                e = min(e, max(sphere, \(name)(p, v, int(v[0]) + i - 1)));
+            }
+            for (int i = here; i < most && e > 0.0f; ++i) {   // inwards, to more
+                const float sphere = d - v[30] * exp((-0.5f - float(i)) / v[31]);
+                if (e <= sphere) break;
+                e = min(e, max(sphere, \(name)(p, v, int(v[0]) + i + 1)));
+            }
+            return e;
         }
         \(gathers ? """
         static float3 \(name)_orbit(float3 p, constant float* v, int passes) {
@@ -149,7 +164,9 @@ public struct FormulaFile: Sendable, Identifiable {
     ///   - step: how much of the formula's distance to move. Below 1 is slower and misses less.
     ///   - finer: more iterations for what is nearer the eye. Only for a formula proven to expand by `rate` at every iteration.
     public func formula(_ values: [Int: Float] = [:], iterations: Int? = nil, finer: Finer? = nil, turn: simd_quatf? = nil, container: Float = 2, step: Float = 1) -> Formula {
-        let nearer: [Float] = finer.map { [$0.eye.x, $0.eye.y, $0.eye.z, $0.reach, $0.rate > 1 && $0.reach > 0 ? 1 / log($0.rate) : 0, Float($0.most)] } ?? [0, 0, 0, 0, 0, 0]
+        // Anything that proves nothing, or adds nothing, is the same number everywhere.
+        let asked = finer.flatMap { $0.most > 0 && $0.rate > 1 && $0.rate.isFinite && $0.reach > 0 && $0.reach.isFinite && $0.eye.x.isFinite && $0.eye.y.isFinite && $0.eye.z.isFinite ? $0 : nil }
+        let nearer: [Float] = asked.map { [$0.eye.x, $0.eye.y, $0.eye.z, $0.reach, 1 / log($0.rate), Float($0.most)] } ?? [0, 0, 0, 0, 0, 0]
         var slots = [Float](repeating: 0, count: 16)
         for p in parameters { slots[p.index] = values[p.index] ?? p.initial }
         for (index, value) in values where slots.indices.contains(index) { slots[index] = value }
@@ -157,17 +174,24 @@ public struct FormulaFile: Sendable, Identifiable {
         var made = Formula(function: function, source: program, values: [Float(iterations ?? self.iterations)] + slots + (0..<3).flatMap { [m[$0].x, m[$0].y, m[$0].z] } + [turn == nil ? 0 : 1] + nearer,
         container: container, isCut: true, step: step, prelude: Self.support, orbit: gathers ? function + "_orbit" : nil, tear: tears ? "\(function)_file::\(function)_edge" : nil)
         // A number that changes from place to place cannot be written into the program.
-        made.count = nearer[4] > 0 ? nil : 0; made.steps = steps; if tears { made.crossing = "\(function)_file::\(function)_crossing" }; if faces { made.facing = "\(function)_file::\(function)_facing"; made.fewer = "\(function)_file::\(function)_fewer" }
+        made.count = asked == nil ? 0 : nil; made.eyeValues = asked == nil ? nil : 27; made.steps = steps; if tears { made.crossing = "\(function)_file::\(function)_crossing" }; if faces { made.facing = "\(function)_file::\(function)_facing"; made.fewer = "\(function)_file::\(function)_fewer" }
         return made
     }
 
     /// More iterations where the eye is nearer, so a surface keeps its detail however close it is looked at.
     ///
     /// A hit is a size on screen: at distance `t` it is `t / reach` of what it is at `reach`. For a formula that expands by `rate`
-    /// or more at every iteration, `j` more iterations with `reach / t ≤ c · rateʲ` shrink what is left for later ones to change
-    /// as much, within the margin `c` (`zoom_iterations`, `ceiling_le_of_zoom`). `j` is `log(reach / t) / log(rate)` rounded to the
-    /// nearest whole number, which keeps `c` at `√rate` (`zoom_rounded`). Deeper levels only remove material, so a step that is
-    /// clear with fewer iterations is clear with more (`Clear.of_shallower`): rays may cross from one number to the next.
+    /// or more at every iteration, the ceiling on every later estimate falls as much after `j` more iterations with
+    /// `reach / t ≤ c · rateʲ`, within the margin `c` (`zoom_iterations`, `ceiling_le_of_zoom`). `j` is
+    /// `log(reach / t) / log(rate)` rounded to the nearest whole number, which keeps `c` at `√rate` (`zoom_rounded`).
+    /// What is assumed and not proven: that the formula's own number is the right one at `reach`, and that the orbits it
+    /// draws stay within one size at every number.
+    ///
+    /// The number changes at spheres about the eye, and each number makes a shape of its own. A step is held to what its own
+    /// number clears: it stops at the next sphere, or goes on as far as the number beyond it also allows. So rays may cross
+    /// from one number to the next, either way, with nothing more than each number's distance being a lower bound.
+    ///
+    /// The eye must be in the shape's own space, and rays straight: it is not for a node with transforms or behind mirrors.
     public struct Finer: Sendable, Equatable {
         /// The eye, in the shape's own space.
         public var eye: SIMD3<Float>
