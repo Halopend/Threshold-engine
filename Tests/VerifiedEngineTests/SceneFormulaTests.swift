@@ -89,4 +89,33 @@ struct SceneFormulaTests {
         } }
         #expect(hits > 500 && wrong <= hits / 200, "\(wrong) of \(hits)")
     }
+
+    @Test("A formula told to gets one more iteration for each rate nearer the eye, as a value, and none where it was not asked")
+    func finer() throws {
+        // A ball as large as its iterations: 4 of them make it of radius 0.4.
+        let source = "float DE_Grow_Dist(float3 pos, FormulaParams fp, float3x3 rot, int iterations) { return length(pos) - 0.1f * float(iterations); }\\n"
+            + "float DE_Grow(float3 pos, FormulaParams fp, float3x3 rot, int iterations, int colorIterations, thread OrbitData& orbit) { return DE_Grow_Dist(pos, fp, rot, iterations); }\\n"
+        let file = try FormulaFile(data: Data("{\"threshfx\": 2, \"effect\": {\"kind\": \"fractal\", \"id\": \"t.grow\", \"name\": \"Grow\", \"entry\": \"DE_Grow\", \"defaultIterations\": 4, \"source\": \"\(source)\"}}".utf8))
+        let plain = file.formula(), eye = SIMD3<Float>(0, 0, 8)
+        #expect(plain.values.count == 33 && plain.values[27...].allSatisfy { $0 == 0 }); #expect(plain.count == 0)
+        let renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!)
+        func middle(_ shape: Formula, fixes: Bool = false) throws -> Float {
+            var options = Renderer.Options(); options.fixesPasses = fixes
+            try renderer.render(Scene(nodes: [Node(.formula(shape))]), camera: Camera(eye: eye), width: 65, height: 65, options: options)
+            return renderer.records.contents().assumingMemoryBound(to: Record.self)[32 * 65 + 32].t
+        }
+        #expect(abs(try middle(plain) - 7.6) < 0.01)
+        // From 8 away with a reach of 32 and a rate of 2: log 4 / log 2 = 2 more near the middle, so a radius of 0.6.
+        let nearer = file.formula(finer: .init(eye: eye, reach: 32, rate: 2)); #expect(nearer.count == nil, "never written into the program")
+        _ = try middle(nearer); let compiles = renderer.geometryCompiles
+        #expect(abs(try middle(nearer) - 7.4) < 0.01); #expect(abs(try middle(nearer, fixes: true) - 7.4) < 0.01)
+        // It takes the nearest whole number: the surface, 7.6 away, gets one more from a reach of 7.6 · √2, about 10.75. The most is kept.
+        #expect(abs(try middle(file.formula(finer: .init(eye: eye, reach: 10.5, rate: 2))) - 7.6) < 0.01)
+        #expect(abs(try middle(file.formula(finer: .init(eye: eye, reach: 12, rate: 2))) - 7.5) < 0.01)
+        #expect(abs(try middle(file.formula(finer: .init(eye: eye, reach: 1e6, rate: 2, most: 3))) - 7.3) < 0.01)
+        // Further than the reach it is the formula's own number, and so it is for a rate that proves nothing.
+        #expect(abs(try middle(file.formula(finer: .init(eye: eye, reach: 2, rate: 2))) - 7.6) < 0.01)
+        #expect(abs(try middle(file.formula(finer: .init(eye: eye, reach: 32, rate: 1))) - 7.6) < 0.01)
+        #expect(renderer.geometryCompiles == compiles, "values, not programs")
+    }
 }
