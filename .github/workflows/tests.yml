@@ -39,5 +39,6 @@ jobs:
         working-directory: Engine
         run: |
           swift build --build-tests
-          for n in 1 2 3; do swift test --skip-build --filter levelColors || true; done
-          exit 1
+          for n in 1 2 3 4 5 6 7 8; do swift test --skip-build --filter levelColors || touch failed; done
+          test ! -e failed
+          swift test --skip-build

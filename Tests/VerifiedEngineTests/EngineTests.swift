@@ -1049,7 +1049,7 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
             var scene = Scene(nodes: [Node(.polytopeRepeat(PolytopeRepeat(levels: levels)), transforms: transforms), Node(.solid(Solid(.cube)), placement: Placement(position: SIMD3(2, 0, 0), scale: 0.4))])
             #expect(scene.nodes[0].levels == 3 && scene.nodes[1].levels == 0)
             func picture() -> [SIMD4<UInt8>] { Array(UnsafeBufferPointer(start: renderer.picture.contents().bindMemory(to: SIMD4<UInt8>.self, capacity: size.0 * size.1), count: size.0 * size.1)) }
-            print("DIAG first draw, transforms \(transforms.count)"); let records = try draw(scene), plain = picture(), compiles = renderer.geometryCompiles, frames = renderer.frames
+            let records = try draw(scene), plain = picture(), compiles = renderer.geometryCompiles, frames = renderer.frames
             for level in 0...3 {
                 scene.nodes[0].levelColors = [level: SIMD3(1, 0, 0)]; _ = try draw(scene); let now = picture(); var own = 0, wrong = 0
                 for i in records.indices { let isOwn = records[i].owner == 0 && records[i].level == level; if isOwn { own += 1 }; if (now[i] != plain[i]) != isOwn || (isOwn && now[i].y != 0) { wrong += 1 } }
@@ -1060,11 +1060,12 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
             for i in records.indices where records[i].owner == 1 || (records[i].owner == 0 && records[i].level % 2 == 1) { #expect(now[i] == plain[i]) }
             #expect(renderer.geometryCompiles == compiles && renderer.frames == frames)
         }
-        // Enough of them that they no longer fit beside the command.
-        var many = Scene(nodes: (0..<70).map { i in Node(.cubeRepeat(CubeRepeat(levels: 3)), placement: Placement(position: SIMD3(0.32 * (Float(i % 10) - 4.5), 0.32 * (Float(i / 10) - 3), 0), scale: 0.09)) })
-        many.nodes[69].levelColors = [0: SIMD3(1, 0, 0)]; many.nodes[0].levelColors = [3: SIMD3(0, 1, 0)]; for i in 1..<69 { many.nodes[i].levelColors = [1: SIMD3(0, 0, 1)] }
-        print("DIAG seventy nodes"); let records = try draw(many), picture = renderer.picture.contents().bindMemory(to: SIMD4<UInt8>.self, capacity: size.0 * size.1)
-        let last = records.indices.filter { records[$0].owner == 69 && records[$0].level == 0 }
+        // Enough colours that they no longer fit beside the command: 265 of 16 bytes, over 4096. By many levels, not many
+        // nodes, because GitHub's virtual GPU often fails to compile a program for 70 nodes.
+        var many = Scene(nodes: (0..<24).map { i in Node(.cubeRepeat(CubeRepeat(levels: 9)), placement: Placement(position: SIMD3(0.32 * (Float(i % 10) - 4.5), 0.32 * (Float(i / 10) - 3), 0), scale: 0.09)) })
+        many.nodes[23].levelColors = [0: SIMD3(1, 0, 0)]; many.nodes[0].levelColors = [3: SIMD3(0, 1, 0)]; for i in 1..<23 { many.nodes[i].levelColors = [1: SIMD3(0, 0, 1)] }
+        let records = try draw(many), picture = renderer.picture.contents().bindMemory(to: SIMD4<UInt8>.self, capacity: size.0 * size.1)
+        let last = records.indices.filter { records[$0].owner == 23 && records[$0].level == 0 }
         #expect(!last.isEmpty && last.allSatisfy { picture[$0].x > 0 && picture[$0].y == 0 })
     }
 
