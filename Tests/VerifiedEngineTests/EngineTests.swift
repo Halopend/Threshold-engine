@@ -1082,7 +1082,13 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
             var all: [(SIMD3<Double>, Double)] = [], last = [(SIMD3<Double>.zero, 0.4)]
             for level in 0...2 {
                 if !hidden.contains(level) { all += last }
-                last = last.flatMap { c, h in (0..<8).map { i in (c + SIMD3(i & 1 == 0 ? 1 : -1, i & 2 == 0 ? 1 : -1, i & 4 == 0 ? 1 : -1) * h * 1.5 * 1.1, h / 2) } }
+                last = last.flatMap { (c: SIMD3<Double>, h: Double) -> [(SIMD3<Double>, Double)] in
+                    let step: Double = h * 1.5 * 1.1
+                    return (0..<8).map { (i: Int) -> (SIMD3<Double>, Double) in
+                        let x: Double = i & 1 == 0 ? step : -step, y: Double = i & 2 == 0 ? step : -step, z: Double = i & 4 == 0 ? step : -step
+                        return (c + SIMD3<Double>(x, y, z), h / 2)
+                    }
+                }
             }
             return all
         }
