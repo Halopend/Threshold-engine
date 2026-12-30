@@ -89,4 +89,65 @@ struct SceneFormulaTests {
         } }
         #expect(hits > 500 && wrong <= hits / 200, "\(wrong) of \(hits)")
     }
+
+    @Test("A formula told to gets one more iteration for each rate nearer the eye, as a value, and none where it was not asked")
+    func finer() throws {
+        // A ball as large as its iterations: 4 of them make it of radius 0.4.
+        let source = "float DE_Grow_Dist(float3 pos, FormulaParams fp, float3x3 rot, int iterations) { return length(pos) - 0.1f * float(iterations); }\\n"
+            + "float DE_Grow(float3 pos, FormulaParams fp, float3x3 rot, int iterations, int colorIterations, thread OrbitData& orbit) { return DE_Grow_Dist(pos, fp, rot, iterations); }\\n"
+        let file = try FormulaFile(data: Data("{\"threshfx\": 2, \"effect\": {\"kind\": \"fractal\", \"id\": \"t.grow\", \"name\": \"Grow\", \"entry\": \"DE_Grow\", \"defaultIterations\": 4, \"source\": \"\(source)\"}}".utf8))
+        let plain = file.formula(), eye = SIMD3<Float>(0, 0, 8)
+        #expect(plain.values.count == 33 && plain.values[27...].allSatisfy { $0 == 0 }); #expect(plain.count == 0)
+        let renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!)
+        func middle(_ shape: Formula, fixes: Bool = false) throws -> Float {
+            var options = Renderer.Options(); options.fixesPasses = fixes
+            try renderer.render(Scene(nodes: [Node(.formula(shape))]), camera: Camera(eye: eye), width: 65, height: 65, options: options)
+            return renderer.records.contents().assumingMemoryBound(to: Record.self)[32 * 65 + 32].t
+        }
+        // A hit is half a pixel wide, about 0.05 from here: the balls are 0.1 apart.
+        #expect(abs(try middle(plain) - 7.6) < 0.03)
+        // From 8 away with a reach of 32 and a rate of 2: log 4 / log 2 = 2 more near the middle, so a radius of 0.6.
+        let nearer = file.formula(finer: .init(eye: eye, reach: 32, rate: 2)); #expect(nearer.count == nil, "never written into the program")
+        _ = try middle(nearer); let compiles = renderer.geometryCompiles
+        #expect(abs(try middle(nearer) - 7.4) < 0.03); #expect(abs(try middle(nearer, fixes: true) - 7.4) < 0.03)
+        // It takes the nearest whole number: the surface, 7.6 away, gets one more from a reach of 7.6 · √2, about 10.75. The most is kept.
+        #expect(abs(try middle(file.formula(finer: .init(eye: eye, reach: 10.5, rate: 2))) - 7.6) < 0.03)
+        #expect(abs(try middle(file.formula(finer: .init(eye: eye, reach: 12, rate: 2))) - 7.5) < 0.03)
+        #expect(abs(try middle(file.formula(finer: .init(eye: eye, reach: 1e6, rate: 2, most: 3))) - 7.3) < 0.03)
+        // Further than the reach it is the formula's own number, and so it is for a rate that proves nothing.
+        #expect(abs(try middle(file.formula(finer: .init(eye: eye, reach: 2, rate: 2))) - 7.6) < 0.03)
+        #expect(abs(try middle(file.formula(finer: .init(eye: eye, reach: 32, rate: 1))) - 7.6) < 0.03)
+        #expect(renderer.geometryCompiles == compiles, "values, not programs")
+    }
+
+    @Test("A ray that leaves a nearer number of iterations for a further one stops at the further one's shape")
+    func finerCrossing() throws {
+        // A ball that shrinks with its iterations: 4 of them leave a radius of 0.8, 5 leave 0.7.
+        let source = "float DE_Shrink_Dist(float3 pos, FormulaParams fp, float3x3 rot, int iterations) { return length(pos) - (1.2f - 0.1f * float(iterations)); }\\n"
+            + "float DE_Shrink(float3 pos, FormulaParams fp, float3x3 rot, int iterations, int colorIterations, thread OrbitData& orbit) { return DE_Shrink_Dist(pos, fp, rot, iterations); }\\n"
+        let file = try FormulaFile(data: Data("{\"threshfx\": 2, \"effect\": {\"kind\": \"fractal\", \"id\": \"t.shrink\", \"name\": \"Shrink\", \"entry\": \"DE_Shrink\", \"defaultIterations\": 4, \"source\": \"\(source)\"}}".utf8))
+        let renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!), eye = SIMD3<Float>(0, 0, 2), side = 65
+        func records(_ shape: Formula, shares: Bool = true) throws -> [Record] {
+            var options = Renderer.Options(); options.sharesRays = shares
+            try renderer.render(Scene(nodes: [Node(.formula(shape))]), camera: Camera(eye: eye), width: side, height: side, options: options)
+            return Array(UnsafeBufferPointer(start: renderer.records.contents().assumingMemoryBound(to: Record.self), count: side * side))
+        }
+        // With a reach of 1.6 and a rate of 2, 5 iterations hold within 1.6 / √2, about 1.13 of the eye, and 4 beyond. The ball of 4
+        // begins 1.2 away. Just inside the sphere, the ball of 5 is 0.17 off: a step that long would end 0.1 inside the ball of 4.
+        let crossing = try records(file.formula(finer: .init(eye: eye, reach: 1.6, rate: 2)))
+        // A hit is half a pixel wide, about 0.01 here.
+        #expect(abs(crossing[32 * side + 32].t - 1.2) < 0.012)
+        // Every ray finds what the same ball finds with one number throughout, and so does each on its own.
+        let plain = try records(file.formula()), alone = try records(file.formula(finer: .init(eye: eye, reach: 1.6, rate: 2)), shares: false)
+        for (got, wanted) in zip(crossing + alone, plain + plain) { #expect(got.owner == wanted.owner && (got.owner == Record.nothing || abs(got.t - wanted.t) < 0.03), "\(got.t) for \(wanted.t)") }
+        // Nearer, the sphere cuts the ball of 4, which begins 0.7 away: within 1.1 / √2 there is only the ball of 5, which
+        // begins beyond it. So the ray meets the ball of 4 where the sphere is, about 0.78 away.
+        let near = SIMD3<Float>(0, 0, 1.5), cut = file.formula(finer: .init(eye: near, reach: 1.1, rate: 2))
+        try renderer.render(Scene(nodes: [Node(.formula(cut))]), camera: Camera(eye: near), width: side, height: side)
+        #expect(abs(renderer.records.contents().assumingMemoryBound(to: Record.self)[32 * side + 32].t - 1.1 / Float(2).squareRoot()) < 0.012)
+        // Values that prove nothing, or add nothing, leave the formula as it was, number written in and all.
+        for none in [FormulaFile.Finer(eye: eye, reach: 1.6, rate: 2, most: 0), .init(eye: eye, reach: 1.6, rate: 2, most: -3), .init(eye: SIMD3(.nan, 0, 0), reach: 1.6, rate: 2), .init(eye: eye, reach: .nan, rate: 2), .init(eye: eye, reach: 1.6, rate: .infinity)] {
+            let shape = file.formula(finer: none); #expect(shape.values == file.formula().values && shape.count == 0 && shape.eyeValues == nil)
+        }
+    }
 }

@@ -101,13 +101,13 @@ public final class Renderer {
         }
     }
     private let built = Mutex(Built())
-    /// What the light's map was made for. The camera is not in it.
+    /// What the light's map was made for. The camera is not in it, unless a formula takes more iterations nearer the eye: its shape then follows the eye.
     private struct LightKey: Equatable { let source: String, arena: [Float], light: SIMD3<Float> }
     private var lightKey: LightKey?, lightBuffers: [MTLBuffer] = [], lightCells: UInt32 = 0
     private static let lightSizes: [UInt32] = [16, 4, 1]
     /// A quick map while the scene or the light changes, a finer one once they hold still.
     private static let quickCells: UInt32 = 512, fineCells: UInt32 = 1024
-    /// Maps made so far. Moving the camera must not raise it.
+    /// Maps made so far. Moving the camera must not raise it, but for a formula that takes more iterations nearer the eye.
     public private(set) var lightMaps = 0
     /// Everything the hit record depends on. While it stays the same, the record is kept and only the look runs.
     private struct FrameKey: Equatable { let source: String, arena: [Float], frame: [UInt8], columns: [Float], rows: [Float], sharesRays: Bool, sharesShadows: Bool }

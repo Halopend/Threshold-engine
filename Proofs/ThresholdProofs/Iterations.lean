@@ -1,4 +1,6 @@
 import ThresholdProofs.Iterated
+import Mathlib.Analysis.SpecialFunctions.Pow.Real
+import Mathlib.Analysis.SpecialFunctions.Log.Base
 
 /-!
 # How many iterations a step needs
@@ -154,6 +156,42 @@ theorem iterations_needed {F : E → E} {a : E → ℝ} {A R M δ : ℝ} (h : Ex
   have hK : 0 ≤ feedback A p := div_nonneg (norm_nonneg _) (sub_pos.2 h.one_lt).le
   exact div_le_div₀ (add_nonneg ((norm_nonneg _).trans hM) hK) (by linarith)
     (pow_pos (one_pos.trans h.one_lt) k) (pow_le_orbitSlope h p k)
+
+/-! ### Iterations for a zoom
+
+A hit is a size on screen, so at zoom `Z` it is `Z` times smaller in the shape's own units.
+`j` more iterations with `Z ≤ c · A^j` bring the ceiling down as far, within the margin `c`. -/
+
+/-- LAW `zoom_iterations`. What `k` iterations left, `B / A^k`, is `Z / c` times smaller after
+`j` more, when `Z ≤ c · A^j`. -/
+theorem zoom_iterations {A B c Z : ℝ} (hA : 1 < A) (hB : 0 ≤ B) (hZ : 0 < Z) (k : ℕ) {j : ℕ}
+    (hj : Z ≤ c * A ^ j) : B / A ^ (k + j) ≤ c * (B / A ^ k) / Z := by
+  have hk : 0 < A ^ k := pow_pos (one_pos.trans hA) k
+  have hjp : 0 < A ^ j := pow_pos (one_pos.trans hA) j
+  have h : c * (B / A ^ k) * (A ^ k * A ^ j) = B * (c * A ^ j) := by field_simp
+  rw [pow_add, div_le_div_iff₀ (mul_pos hk hjp) hZ, h]
+  exact mul_le_mul_of_nonneg_left hj hB
+
+/-- LAW `zoom_refines`. The ceiling after `k + j` iterations, for an orbit still within `M`, is
+below the bound `k` iterations had, divided by the zoom and within the margin `c`. With
+`near_stop`: what later iterations could still change shrinks with the size of a hit. -/
+theorem ceiling_le_of_zoom {F : E → E} {a : E → ℝ} {A M c Z : ℝ} (h : Expands F a A) (hZ : 0 < Z)
+    (p : E) {k j : ℕ} (hM : ‖orbit F (k + j) p‖ ≤ M) (hj : Z ≤ c * A ^ j) :
+    ceiling F a A p (k + j) ≤ c * ((M + feedback A p) / A ^ k) / Z := by
+  have hK : 0 ≤ feedback A p := div_nonneg (norm_nonneg _) (sub_pos.2 h.one_lt).le
+  have hB : 0 ≤ M + feedback A p := add_nonneg ((norm_nonneg _).trans hM) hK
+  refine le_trans ?_ (zoom_iterations h.one_lt hB hZ k hj)
+  exact div_le_div₀ hB (by linarith) (pow_pos (one_pos.trans h.one_lt) _) (pow_le_orbitSlope h p _)
+
+/-- LAW `zoom_rounded`. Rounding `log Z / log A` to the nearest whole number of iterations keeps
+the margin at `√A`. -/
+theorem zoom_rounded {A Z : ℝ} (hA : 1 < A) (hZ : 0 < Z) {j : ℕ}
+    (hj : Real.logb A Z ≤ j + 1 / 2) : Z ≤ √A * A ^ j := by
+  have hA0 : 0 < A := one_pos.trans hA
+  calc Z = A ^ Real.logb A Z := (Real.rpow_logb hA0 hA.ne' hZ).symm
+    _ ≤ A ^ ((j : ℝ) + 1 / 2) := Real.rpow_le_rpow_of_exponent_le hA.le hj
+    _ = √A * A ^ j := by
+      rw [Real.rpow_add hA0, Real.rpow_natCast, Real.sqrt_eq_rpow, mul_comm]
 end Expanding
 
 section Mandelbox
