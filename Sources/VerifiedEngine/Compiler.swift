@@ -3,8 +3,13 @@ import simd
 
 /// What a scene compiles to: the source for exactly the nodes it has, and where each node's numbers go.
 public struct CompiledScene: Sendable {
-    /// Source of the geometry passes. It is its own key: equal source, same pipelines.
+    /// Source of the geometry passes. The same whether passes are fixed or not: equal source, same library.
     public let geometrySource: String
+    /// The number of passes of each formula that has it fixed, by its node's index, which is also the index of its function constant.
+    public let fixedPasses: [Int: Int]
+    /// Equal keys, same pipelines.
+    struct Key: Hashable { let source: String, fixedPasses: [Int: Int] }
+    var key: Key { Key(source: geometrySource, fixedPasses: fixedPasses) }
     /// Words of the field arena, by node.
     public let layout: [NodeID: Range<Int>]
     public let wordCount: Int
@@ -27,8 +32,8 @@ public enum Strategy: Sendable { case solved, marched }
 public enum SceneCompiler {
     /// - Parameter isLocked: compile the values in as well. Faster to draw, but any change of a value compiles.
     /// - Parameter sharesPassing: blocks of rays count how close they pass as well, for a scene whose atmospheres ask that.
-    /// - Parameter fixesPasses: write each formula's number of passes into the program, so that its loop is written out. A
-    ///   change of that number then compiles; every other value stays a value.
+    /// - Parameter fixesPasses: fix each formula's number of passes in the pipelines, so that its loop is written out. The source
+    ///   stays the same, and a change of that number only specializes it again; every other value stays a value.
     /// - Parameter adaptiveSampling: the passes draw only the pixels they are told to, and one more interpolates the others.
     /// - Parameter isExact: solve every repeat that can be, for exact edges. Marching is two to four times faster for repeats on
     ///   polytopes, but for cubes on the corners of cubes, and for solid repeats behind mirrors and similarities.
@@ -36,11 +41,19 @@ public enum SceneCompiler {
         let numbers = isLocked ? "kLocked" : "a.v", shares = (scene.readsSteps ? 2 : 0) + (sharesPassing && scene.readsPassing ? 1 : 0)
         var layout: [NodeID: Range<Int>] = [:], next = 0
         var functions: [String: String] = [:], forms = "", preludes: [String] = [], solve = "", occlude = "", march = "", blocks = "", rest = "", bent = "", bentHits = "", hasMarched = false, tears = false, orbits = "", alongside = ""
-        // A formula's function, or one that hands it the number of passes its values hold now. Named after the other, so it sorts after it.
-        func function(_ f: Formula) -> String {
-            guard fixesPasses, let at = f.count, at < f.values.count, f.values[at] >= 0, f.values[at] < 1e6 else { return f.function }
-            let name = "\(f.function)_\(Int(f.values[at]))"
-            functions[name] = "static float \(name)(float3 p, constant float* v) { return \(f.function)(p, v, \(Int(f.values[at]))); }"; return name
+        var counted = "", fixedPasses: [Int: Int] = [:]
+        // A node's formula, through a function that hands it the number of passes where the pipeline has one. Without it the formula
+        // reads its values. Each node has its own constant: two may have the same formula and different numbers.
+        func function(_ f: Formula, _ index: Int) -> String {
+            guard let at = f.count, at < f.values.count else { return f.function }
+            // A number that changes from place to place cannot be fixed.
+            if fixesPasses, f.eyeValues == nil, f.values[at] >= 0, f.values[at] < 1e6 { fixedPasses[index] = Int(f.values[at]) }
+            counted += """
+            constant int kPasses\(index) [[function_constant(\(index))]];
+            static float counted\(index)(float3 p, constant float* v) { if (is_function_constant_defined(kPasses\(index))) return \(f.function)(p, v, kPasses\(index)); return \(f.function)(p, v); }
+
+            """
+            return "counted\(index)"
         }
         for (index, node) in scene.nodes.enumerated() {
             let words = pack(node).count
@@ -74,7 +87,7 @@ public enum SceneCompiler {
                     }
                 case .solid(let s): shape = "solidDistance<\(s.normals.count)>(m.p, \(numbers) + \(at))"
                 case .formula(let f):
-                    functions[f.function] = f.source; shape = "\(function(f))(m.p, \(numbers) + \(at))"
+                    functions[f.function] = f.source; shape = "\(function(f, index))(m.p, \(numbers) + \(at))"
                     if let tear = f.tear { tears = true; let call = "tearAt(m, \(tear)(m.p)); "; if let r = rest { rest = r + call } else { maps += call } }
                     if !f.prelude.isEmpty, !preludes.contains(f.prelude) { preludes.append(f.prelude) }
                 }
@@ -110,7 +123,7 @@ public enum SceneCompiler {
             case .formula(let f):
                 functions[f.function] = f.source; hasMarched = true; tears = tears || f.tear != nil
                 if !f.prelude.isEmpty, !preludes.contains(f.prelude) { preludes.append(f.prelude) }
-                march += "    { const int level = 0; FORMULA(\(function(f)), \(v), \(f.isCut)) \(f.tear.map { "tear = min(tear, \($0)(q) * w[12]); " } ?? "")if (e < best) { best = e; owner = \(index) | level << 24; } }\n"
+                march += "    { const int level = 0; FORMULA(\(function(f, index)), \(v), \(f.isCut)) \(f.tear.map { "tear = min(tear, \($0)(q) * w[12]); " } ?? "")if (e < best) { best = e; owner = \(index) | level << 24; } }\n"
             } }
             blocks += march.dropFirst(before.count)
             if !isSolved { rest += march.dropFirst(before.count) }
@@ -150,6 +163,7 @@ public enum SceneCompiler {
         \(bent.isEmpty ? "" : ShaderLibrary.folds + "\n" + bent)
         \(preludes.joined(separator: "\n"))
         \(functions.sorted { $0.key < $1.key }.map(\.value).joined(separator: "\n"))
+        \(counted)
         \(kinds.map(\.source).joined(separator: "\n"))
         \(forms)
         static SolvedHit solveAll(float3 o, float3 d, constant Arena& a, thread int& owner) {
@@ -182,7 +196,7 @@ public enum SceneCompiler {
         \(ShaderLibrary.geometryPasses)
         \(scene.palette == nil ? "" : ShaderLibrary.orbits(orbits, alongside))
         """ + (adaptiveSampling ? "\n" + ShaderLibrary.interpolation : "")
-        return CompiledScene(geometrySource: source, layout: layout, wordCount: count, hasMarchedNodes: hasMarched, marchesNearby: scene.clearing != nil && !bent.isEmpty, gathers: scene.palette != nil, countsPassing: scene.readsPassing, blockWords: shares == 3 ? 3 : shares > 0 ? 2 : 1, adaptiveSampling: adaptiveSampling)
+        return CompiledScene(geometrySource: source, fixedPasses: fixedPasses, layout: layout, wordCount: count, hasMarchedNodes: hasMarched, marchesNearby: scene.clearing != nil && !bent.isEmpty, gathers: scene.palette != nil, countsPassing: scene.readsPassing, blockWords: shares == 3 ? 3 : shares > 0 ? 2 : 1, adaptiveSampling: adaptiveSampling)
     }
 
     /// The formula that says how rays step, where it can: it stands alone, and nothing bends space before it.

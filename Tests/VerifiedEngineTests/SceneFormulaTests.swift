@@ -107,7 +107,8 @@ struct SceneFormulaTests {
         // A ray stops a tenth of a pixel, about 0.01, before the ball: the balls are 0.1 apart.
         #expect(abs(try middle(plain) - 7.6) < 0.03)
         // From 8 away with a reach of 32 and a rate of 2: log 4 / log 2 = 2 more near the middle, so a radius of 0.6.
-        let nearer = file.formula(finer: .init(eye: eye, reach: 32, rate: 2)); #expect(nearer.count == nil, "never written into the program")
+        let nearer = file.formula(finer: .init(eye: eye, reach: 32, rate: 2)); #expect(SceneCompiler.compile(Scene(nodes: [Node(.formula(nearer))]), fixesPasses: true).fixedPasses.isEmpty, "never fixed")
+        #expect(SceneCompiler.compile(Scene(nodes: [Node(.formula(nearer))])).geometrySource == SceneCompiler.compile(Scene(nodes: [Node(.formula(plain))])).geometrySource, "zooming asks for no other shader")
         _ = try middle(nearer); let compiles = renderer.geometryCompiles
         #expect(abs(try middle(nearer) - 7.4) < 0.03); #expect(abs(try middle(nearer, fixes: true) - 7.4) < 0.03)
         // It takes the nearest whole number: the surface, 7.6 away, gets one more from a reach of 7.6 · √2, about 10.75. The most is kept.
