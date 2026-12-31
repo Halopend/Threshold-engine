@@ -1032,9 +1032,6 @@ enum ShaderLibrary {
                     // may lie between: the ray goes back to where a plain step ends, and takes back what it counted beyond. (Clear.union)
                     if (moved > bound + e) {
                         t += bound - moved;
-    #if PASSING
-                        { const float beyond = 1.0f - bound / moved; passing -= beyond * added.x; before -= beyond * added.y; last -= beyond * added.y; taken -= beyond * added.z; }
-    #endif
                         moved = bound; slant = -1.0f; continue;
                     }
     #endif
@@ -1043,8 +1040,11 @@ enum ShaderLibrary {
     #else
                     const float touching = f.hitSize * pixel * t * f.step;
     #endif
+    #if RELAXED && PASSING
+                    if (moved > 0) { COUNT_WAY(e, touching) }
+    #endif
                     if (e < touching) {
-    #if PASSING
+    #if PASSING && !RELAXED
                         const float spare = (touching - e) / (over + touching - e); before -= last * spare; taken -= step * spare;
     #endif
     #if !STEPPED
@@ -1059,14 +1059,10 @@ enum ShaderLibrary {
                     if (moved > 0) slant = mix(slant, clamp((e - bound) / moved, -1.0f, 0.8f), 0.6f);
                     const float longer = min(2.0f / (1.0f - slant), RELAXED_MOST);
     #endif
-    #if PASSING
+    #if PASSING && !RELAXED
                     const float near = 0.0008f * t, touch = max(near + 0.0005f * f.unit, kPixels * pixel * t), counted = max(kNear - e / f.unit, 0.0f) * seen(t, f);
                     last = counted * clamp(1.5f * e / max(near, 1e-9f) - 1.0f, 0.0f, 1.0f); over = e - touching; step = min(e / touch, 1.0f);
-    #if RELAXED
-                    last *= longer; over = longer * e - touching; added = float3(longer * counted * step, last, step * min((f.far - t) / e, longer)); passing += added.x; before += added.y; taken += added.z; step *= longer;
-    #else
                     passing += counted * step; before += last; taken += step * min((f.far - t) / e, 1.0f);
-    #endif
     #if SHARED & 1
                     { const float more = clamp(owed / e, -1.0f, 1.0f); passing += more * counted * step; before += more * last; taken += more * step; owed = 0; }
     #endif
@@ -1189,6 +1185,11 @@ enum ShaderLibrary {
     /// lanes idle only while the last few finish. What follows a hit is a pass of its own, over full groups of neighbours.
     static let refilling = """
     constant uint kRays = RAYS;
+    // What plain steps would have counted on the way that a longer one went, `moved` from where `bound` was clear to where `E` is. The clear way
+    // changes evenly along it, so plain steps shrink or grow by one ratio, and there are as many as that takes. Up to where the ray touches.
+    #define COUNT_WAY(E, TOUCHING) const float m = clamp(((E) - bound) / moved, -0.98f, 4.0f), gone = ((E) < (TOUCHING) ? moved * (bound - (TOUCHING)) / max(bound - (E), 1e-12f) : moved) + clamp(owed, -bound, bound); \\
+        const float many = abs(m) < 1e-3f ? gone / bound : log(max(1.0f + m * gone / bound, 1e-6f)) / log(1.0f + m), at = t - moved, near = 0.0008f * at, part = min(bound / max(near + 0.0005f * f.unit, kPixels * pixel * at), 1.0f), amount = max(kNear * many - gone / f.unit, 0.0f) * seen(at, f); \\
+        passing += amount * part; before += amount * clamp(1.5f * bound / max(near, 1e-9f) - 1.0f, 0.0f, 1.0f); taken += many * part; owed = 0;
     kernel void blanked(device uint* list [[buffer(0)]]) { list[0] = 0; list[1] = 1; list[2] = 1; list[3] = 0; }
     static void put(device atomic_uint* list, device uint* ids, bool wants, uint2 id) {
         const uint all = simd_sum(uint(wants)), mine = simd_prefix_exclusive_sum(uint(wants)); if (all == 0) return; uint start = 0;
@@ -1217,7 +1218,7 @@ enum ShaderLibrary {
         float passing = 0, before = 0, last = 0, over = 1, taken = 0, step = 0, owed = 0;
     #endif
     #if RELAXED
-        float bound = 0, slant = 0; float3 added = 0;
+        float bound = 0, slant = 0;
     #endif
     #if STEPPED
         float before_e = 0, came = 0;
@@ -1271,7 +1272,7 @@ enum ShaderLibrary {
                         outside = 0; moved = 0;
     #endif
     #if RELAXED
-                        bound = 0; slant = 0; added = 0;
+                        bound = 0; slant = 0;
     #endif
                     }
                 }
@@ -1283,6 +1284,9 @@ enum ShaderLibrary {
     \(step)
                 }
                 if (landed || t >= stop || i >= int(f.steps)) {
+    #if RELAXED && PASSING
+                    if (!landed && moved > 0) { moved = min(moved, max(f.far - t + moved, 0.0f)); if (moved > 0) { COUNT_WAY(bound, 0.0f) } }
+    #endif
                     on = false; const int owner = landed ? who : solved;
                     out[id.y * f.size.x + id.x] = { owner < 0 ? -1.0f : landed ? t : solvedAt, landed ? 1u : 0u, uint(owner), 0 };
     #if QUEUED
