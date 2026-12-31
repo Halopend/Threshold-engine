@@ -38,7 +38,7 @@ enum ShaderLibrary {
     #endif
     #if ADAPTIVE
     #define PIXEL device const uint* list [[buffer(10)]], constant uint& listed [[buffer(11)]], uint2 at [[thread_position_in_grid]]
-    #define PICK if (listed && at.x >= list[3]) return; const uint2 id = listed ? uint2(list[4 + at.x] & 0xffff, list[4 + at.x] >> 16) : EVERY * at;
+    #define PICK if (listed == 1 && at.x >= list[3]) return; const uint2 id = listed == 1 ? uint2(list[4 + at.x] & 0xffff, list[4 + at.x] >> 16) : (listed ? 4 : EVERY) * at;
     #else
     #define PIXEL uint2 id [[thread_position_in_grid]]
     #define PICK
@@ -1233,12 +1233,12 @@ enum ShaderLibrary {
                 uint place = 0; if (simd_is_first()) place = atomic_fetch_add_explicit(line, many, memory_order_relaxed);
                 place = simd_broadcast_first(place); const uint mine = place + simd_prefix_exclusive_sum(idle); const uint2 tiles = (f.size + 32 * every.x - 1) / (32 * every.x); uint count = tiles.x * tiles.y * 1024;
     #if ADAPTIVE
-                if (listed) count = list[3];
+                if (listed == 1) count = list[3];
     #endif
                 more = place + many < count;
                 if (!on && mine < count) {
     #if ADAPTIVE
-                    if (listed) { on = true; id = uint2(list[4 + mine] & 0xffff, list[4 + mine] >> 16); } else
+                    if (listed == 1) { on = true; id = uint2(list[4 + mine] & 0xffff, list[4 + mine] >> 16); } else
     #endif
                     { const uint tile = mine >> 10; id = (32 * uint2(tile % tiles.x, tile / tiles.x) + uint2(mine & 7, mine >> 3 & 3) + uint2(mine >> 5 & 3, mine >> 7 & 7) * uint2(8, 4)) * every.x; on = all(id < f.size); }
     #else
@@ -1246,7 +1246,7 @@ enum ShaderLibrary {
                 const uint idle = uint(!on), mine = taken_rays + simd_prefix_exclusive_sum(idle); taken_rays += simd_sum(idle); more = taken_rays < kRays;
                 if (!on && mine < kRays) {
     #if ADAPTIVE
-                    if (listed) { const uint at = chunk.x * kRays + mine; on = at < list[3]; if (on) id = uint2(list[4 + at] & 0xffff, list[4 + at] >> 16); } else
+                    if (listed == 1) { const uint at = chunk.x * kRays + mine; on = at < list[3]; if (on) id = uint2(list[4 + at] & 0xffff, list[4 + at] >> 16); } else
     #endif
                     { id = (chunk * uint2(16, every.y) + uint2(mine & 7, mine >> 3 & 3) + uint2(mine >> 5 & 1, mine >> 6 & 3) * uint2(8, 4) + uint2(0, 16 * (mine >> 8))) * every.x; on = all(id < f.size); }
     #endif
@@ -1510,6 +1510,48 @@ enum ShaderLibrary {
         uint start = 0; if (simd_is_first() && all) { start = atomic_fetch_add_explicit(counts + 3, all, memory_order_relaxed); atomic_fetch_max_explicit(counts, (start + all + 63) / 64, memory_order_relaxed); }
         uint next = simd_broadcast_first(start) + before + 4;
         if (!agree) for (int k = 0; k < 3; ++k) if (inside[k]) { const uint2 p = id + uint2(k != 1, k != 0); list[next++] = p.y << 16 | p.x; }
+    }
+    """
+    /// The same between rays four pixels apart, for every second pixel. Each is only filled in where one look at the shape says that the surface is there.
+    static let settling = """
+    kernel void settle(constant Arena& a [[buffer(1)]], constant float* edges [[buffer(6)]], device const float* clear [[buffer(12)]], constant Frame& f [[buffer(0)]], device Record* records [[buffer(3)]], device uchar4* picture [[buffer(4)]], device uint* list [[buffer(10)]],
+                     device atomic_uint* counts [[buffer(11)]], device Paint* paint [[buffer(7)]], uint2 cell [[thread_position_in_grid]]) {
+        const uint w = f.size.x; const uint2 id = 4 * cell; const uint i = id.y * w + id.x, at[3] = { i + 2, i + 2 * w, i + 2 * w + 2 };
+        const bool3 inside = bool3(id.x + 2 < w, id.y + 2 < f.size.y, id.x + 2 < w && id.y + 2 < f.size.y); bool agree = false; bool3 settled = false;
+        if (id.x + 4 < w && id.y + 4 < f.size.y) {
+            const uint from[4] = { i, i + 4, i + 4 * w, i + 4 * w + 4 }; Record r[4]; int4 c[4], low = 255, high = 0; float near = 1e9f, far = 0; int hits = 0;
+            for (int k = 0; k < 4; ++k) {
+                r[k] = records[from[k]]; c[k] = int4(picture[from[k]]); low = min(low, c[k]); high = max(high, c[k]);
+                if (r[k].owner != kNothing) { ++hits; near = min(near, r[k].t); far = max(far, r[k].t); }
+            }
+            agree = all(high - low < 12) && (hits == 0 || (hits == 4 && far <= 1.05f * near));
+            if (agree) {
+                const int4 mixed[3] = { (c[0] + c[1] + 1) / 2, (c[0] + c[2] + 1) / 2, (c[0] + c[1] + c[2] + c[3] + 2) / 4 };
+                for (int k = 0; k < 3; ++k) {
+                    // What is evenly spaced on the screen is so in 1 / depth.
+                    Record m = r[0];
+                    if (hits) { const float a = 1.0f / r[0].t; m.t = k < 2 ? 2.0f / (a + 1.0f / r[k + 1].t) : 4.0f / (a + 1.0f / r[1].t + 1.0f / r[2].t + 1.0f / r[3].t); }
+                    // Is it there? A ray that lands is as far from the surface as this place must be, neither inside something nor over a gap. Where
+                    // nothing was hit, the shared rays must have found nothing either.
+                    const uint2 to = id + 2 * uint2(k != 1, k != 0);
+                    if (hits) {
+                        const Aim look = aim(to, 1, f, edges); int who; float tear = 1e9f; const float touching = f.hitSize * look.pixel * m.t * f.step, e = marchRest(SEEN(f.eye.xyz + m.t * look.rd), f, a, who, tear);
+                        settled[k] = who == int(r[0].owner) && e > 0.35f * touching && e < 1.5f * touching;
+                    } else settled[k] = clear[WORDS * (to.y / 2 * ((w + 1) / 2) + to.x / 2)] >= f.far;
+                    if (!settled[k]) continue;
+                    #if EYES
+                    const int parts = k < 2 ? 2 : 4; half4 orbit = 0; half2 shade = 0; float3 n = 0; for (int c = 0; c < parts; ++c) { const int from_c = k == 1 && c == 1 ? 2 : c; if (hits) n += unpackNormal(r[from_c].normal); if (PALETTE) { orbit += paint[from[from_c]].orbit; shade += paint[from[from_c]].shade; } }
+                    if (hits) m.normal = packNormal(n); if (PALETTE) paint[at[k]] = { orbit / half(parts), shade / half(parts), half2(0) };
+                    #endif
+                    records[at[k]] = m; picture[at[k]] = uchar4(mixed[k]);
+                }
+            }
+        }
+        // A SIMD group takes its places on the list together, so that neighbours stay neighbours there.
+        const bool3 wanted = inside && !settled; const uint count = uint(wanted.x) + uint(wanted.y) + uint(wanted.z), before = simd_prefix_exclusive_sum(count), all = simd_sum(count);
+        uint start = 0; if (simd_is_first() && all) { start = atomic_fetch_add_explicit(counts + 3, all, memory_order_relaxed); atomic_fetch_max_explicit(counts, (start + all + 63) / 64, memory_order_relaxed); }
+        uint next = simd_broadcast_first(start) + before + 4;
+        for (int k = 0; k < 3; ++k) if (wanted[k]) { const uint2 p = id + 2 * uint2(k != 1, k != 0); list[next++] = p.y << 16 | p.x; }
     }
     """
 
