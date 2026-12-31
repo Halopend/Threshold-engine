@@ -17,6 +17,8 @@ public struct CompiledScene: Sendable {
     public let countsPassing: Bool
     /// How many numbers a block of rays hands down: its depth, and the count when that is shared.
     public let blockWords: Int
+    /// Whether its passes leave pixels to be interpolated.
+    public let adaptiveSampling: Bool
 }
 
 /// How nodes with an equation are drawn. `marched` exists to compare against.
@@ -27,9 +29,10 @@ public enum SceneCompiler {
     /// - Parameter sharesPassing: blocks of rays count how close they pass as well, for a scene whose atmospheres ask that and not for steps.
     /// - Parameter fixesPasses: write each formula's number of passes into the program, so that its loop is written out. A
     ///   change of that number then compiles; every other value stays a value.
+    /// - Parameter adaptiveSampling: the passes draw only the pixels they are told to, and one more interpolates the others.
     /// - Parameter isExact: solve every repeat that can be, for exact edges. Marching is two to four times faster for repeats on
     ///   polytopes, but for cubes on the corners of cubes, and for solid repeats behind mirrors and similarities.
-    public static func compile(_ scene: Scene, strategy: Strategy = .solved, isExact: Bool = false, isLocked: Bool = false, sharesPassing: Bool = false, fixesPasses: Bool = false) -> CompiledScene {
+    public static func compile(_ scene: Scene, strategy: Strategy = .solved, isExact: Bool = false, isLocked: Bool = false, sharesPassing: Bool = false, fixesPasses: Bool = false, adaptiveSampling: Bool = false) -> CompiledScene {
         let numbers = isLocked ? "kLocked" : "a.v", shares = scene.readsSteps ? 2 : sharesPassing && scene.readsPassing ? 1 : 0
         var layout: [NodeID: Range<Int>] = [:], next = 0
         var functions: [String: String] = [:], forms = "", preludes: [String] = [], solve = "", occlude = "", march = "", blocks = "", rest = "", bent = "", bentHits = "", hasMarched = false, tears = false, orbits = "", alongside = ""
@@ -132,7 +135,7 @@ public enum SceneCompiler {
         static float fewerPasses(float3 p, constant Frame& f, constant Arena& a) { const bool clearing = kClears; FORMULA(\($0), \(numbers), \(f.isCut)) return e; }
         """ } ?? "")
         """ } ?? ""
-        let source = """
+        let source = (adaptiveSampling ? "#define ADAPTIVE 1\n" : "") + """
         #define STEPPED \(stepped == nil ? 0 : 1)
         #define PASSING \(scene.readsPassing ? 1 : 0)
         #define SHARED \(shares)
@@ -178,8 +181,8 @@ public enum SceneCompiler {
         \(own)
         \(ShaderLibrary.geometryPasses)
         \(scene.palette == nil ? "" : ShaderLibrary.orbits(orbits, alongside))
-        """
-        return CompiledScene(geometrySource: source, layout: layout, wordCount: count, hasMarchedNodes: hasMarched, marchesNearby: scene.clearing != nil && !bent.isEmpty, gathers: scene.palette != nil, countsPassing: scene.readsPassing, blockWords: shares > 0 ? 2 : 1)
+        """ + (adaptiveSampling ? "\n" + ShaderLibrary.interpolation : "")
+        return CompiledScene(geometrySource: source, layout: layout, wordCount: count, hasMarchedNodes: hasMarched, marchesNearby: scene.clearing != nil && !bent.isEmpty, gathers: scene.palette != nil, countsPassing: scene.readsPassing, blockWords: shares > 0 ? 2 : 1, adaptiveSampling: adaptiveSampling)
     }
 
     /// The formula that says how rays step, where it can: it stands alone, and nothing bends space before it.

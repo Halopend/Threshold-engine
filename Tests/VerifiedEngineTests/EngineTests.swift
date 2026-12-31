@@ -1173,6 +1173,30 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
         #expect(made == 1 + changes.count)
     }
 
+    @Test("Adaptive sampling is off by default, leaves no pixel undrawn at any size, and is close to every pixel drawn", arguments: [(320, 180), (321, 181), (1, 1), (2, 3)])
+    func adaptiveSampling(size: (Int, Int)) throws {
+        var scene = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 1)), transforms: [Transform(.mengerFold, amount: 0.5)])], clearing: Clearing(radius: 0.5)), options = Renderer.Options()
+        #expect(!options.adaptiveSampling && Renderer.sources(for: scene).allSatisfy { !$0.contains("#define ADAPTIVE") })
+        var right = camera; right.eye.x += 0.06; let views = [camera, right].map { EyeView($0, width: size.0, height: size.1) }, n = size.0 * size.1
+        func eyes() -> [([UInt8], [Record])] { views.indices.map { i in
+            (Array(UnsafeRawBufferPointer(start: renderer.picture(eye: i).contents(), count: 4 * n)), Array(UnsafeBufferPointer(start: renderer.records(eye: i).contents().bindMemory(to: Record.self, capacity: n), count: n))) } }
+        func wipe() { for i in views.indices { memset(renderer.picture(eye: i).contents(), 0, 4 * n); memset(renderer.records(eye: i).contents(), 0, 16 * n) } }
+        try renderer.render(scene, views: views, options: options); let all = eyes(), before = renderer.frames
+        options.adaptiveSampling = true; wipe(); try renderer.render(scene, views: views, options: options); let sampled = eyes(); #expect(renderer.frames == before + 2)
+        for (a, b) in zip(all, sampled) {
+            #expect(b.0.enumerated().allSatisfy { $0.offset % 4 != 3 || $0.element == 255 }, "a pixel nobody drew")
+            #expect(zip(a.0, b.0).count { abs(Int($0) - Int($1)) > 16 } <= 4 * n / 100)
+            #expect(zip(a.1, b.1).count { $0.owner != $1.owner || abs($0.t - $1.t) > 0.05 * abs($0.t) } <= n / 100)
+        }
+        // A still frame stays. Another colour is not laid over it: what was interpolated went by the colours.
+        try renderer.render(scene, views: views, options: options); #expect(renderer.frames == before + 2)
+        scene.nodes[0].color = SIMD3(1, 0, 0); wipe(); try renderer.render(scene, views: views, options: options); #expect(renderer.frames == before + 4); let red = eyes()
+        // On its way to a display, all of it is one command buffer.
+        renderer.keepsFrames = false; defer { renderer.keepsFrames = true }; wipe()
+        let command = renderer.device.makeCommandQueue()!.makeCommandBuffer()!; try renderer.encode(scene, views: views, options: options, to: command); command.commit(); command.waitUntilCompleted()
+        #expect(command.status == .completed); for (a, b) in zip(red, eyes()) { #expect(zip(a.0, b.0).count { $0 != $1 } < 60) }
+    }
+
     @Test("Sharing shadow rays leaves the shadows alone, and the camera does not remake the map")
     func sharedShadows() throws {
         renderer.keepsFrames = false   // so that the second frame makes the finer map

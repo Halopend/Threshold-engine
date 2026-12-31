@@ -69,6 +69,9 @@ public final class Renderer {
         /// Makes the program for the number of passes each formula has now: up to a fifth faster where a formula's loop has no
         /// way out but its count. A change of that number then compiles, as adding a transform does.
         public var fixesPasses = false
+        /// Adaptive sampling: draws every second pixel each way, interpolates between four that agree in depth and colour, and draws the rest.
+        /// Fewer rays, but what is thinner than two pixels can be missed, and a frame is only kept while its look stays too.
+        public var adaptiveSampling = false
         public init(strategy: Strategy = .solved, isExact: Bool = false, sharesRays: Bool = true, sharesShadows: Bool = true, castsShadows: Bool = true, hitSize: Float = 0.5, steps: Int = 1000, isLocked: Bool = false) {
             self.isLocked = isLocked; self.isExact = isExact
             self.hitSize = hitSize; self.steps = steps; self.castsShadows = castsShadows; self.strategy = strategy; self.sharesRays = sharesRays; self.sharesShadows = sharesShadows
@@ -83,7 +86,7 @@ public final class Renderer {
     private let queue: MTLCommandQueue, showPipeline: MTLComputePipelineState
     private let lookLibrary: MTLLibrary, writesDepth: MTLDepthStencilState
     private var shownPipelines: [[UInt]: MTLRenderPipelineState] = [:]
-    fileprivate struct Program { let blocks, lightBlocks, geometry: MTLComputePipelineState, nearby, orbits, bake: MTLComputePipelineState? }
+    fileprivate struct Program { let blocks, lightBlocks, geometry: MTLComputePipelineState, nearby, orbits, bake, emptied, interpolate: MTLComputePipelineState? }
     /// What was built so far. Behind a lock, so that one thread can build while another draws.
     private struct Built: @unchecked Sendable {
         var programs: [String: Program] = [:], geometryCompiles = 0, lastCompileSeconds = 0.0
@@ -110,14 +113,14 @@ public final class Renderer {
     /// Maps made so far. Moving the camera must not raise it, but for a formula that takes more iterations nearer the eye.
     public private(set) var lightMaps = 0
     /// Everything the hit record depends on. While it stays the same, the record is kept and only the look runs.
-    private struct FrameKey: Equatable { let source: String, arena: [Float], frame: [UInt8], columns: [Float], rows: [Float], sharesRays: Bool, sharesShadows: Bool }
+    private struct FrameKey: Equatable { let source: String, arena: [Float], frame: [UInt8], columns: [Float], rows: [Float], sharesRays: Bool, sharesShadows: Bool, look: [SIMD4<Float>], looks: [String] }
     /// What the grid of distances was made from: the shape, and what a distance reads of a frame. While these stay, so does the grid.
     private struct GridKey: Equatable { let source: String, arena: [Float], reads: [SIMD4<Float>] }
     private var gridKey: GridKey?
     /// What is kept for each eye.
     private struct Eye {
         var width = 0, height = 0, words = 1, key: FrameKey?, columns: [Float] = [], rows: [Float] = []
-        var records: MTLBuffer!, picture: MTLBuffer!, edges: MTLBuffer!, blocks: [MTLBuffer] = [], orbits: MTLBuffer!, passed: MTLBuffer?
+        var records: MTLBuffer!, picture: MTLBuffer!, edges: MTLBuffer!, blocks: [MTLBuffer] = [], orbits: MTLBuffer!, passed: MTLBuffer?, list: MTLBuffer?
     }
     private var eyes = [Eye()]
     /// Turn off to time frames, or to compare them.
@@ -143,8 +146,8 @@ public final class Renderer {
     /// The source of every program that drawing `scene` takes, for an app that compiles them beforehand.
     public static func sources(for scene: Scene, options: Options = Options()) -> [String] {
         let options = fitting(options, scene)
-        return [ShaderLibrary.look(nil, []), SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing, fixesPasses: options.fixesPasses).geometrySource,
-                ShaderLibrary.look(surface(scene), scene.atmospheres)]
+        return [ShaderLibrary.look(nil, []), SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing, fixesPasses: options.fixesPasses, adaptiveSampling: options.adaptiveSampling).geometrySource,
+                ShaderLibrary.look(surface(scene), scene.atmospheres, adaptiveSampling: options.adaptiveSampling)]
     }
 
     /// - Parameter precompiled: a library for exactly this source, if there is one.
@@ -167,7 +170,7 @@ public final class Renderer {
 
     /// The scene with its programs, or nil while they are not built. Never compiles. Throws when they are known not to compile.
     public func ready(_ scene: Scene, options: Options = Options()) throws -> Ready? {
-        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing, fixesPasses: options.fixesPasses), key = Self.lookKey(scene)
+        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing, fixesPasses: options.fixesPasses, adaptiveSampling: options.adaptiveSampling), key = Self.lookKey(scene, options)
         // A program that is built did not fail, so its source is not looked up among the failures.
         let (program, look, failure) = built.withLock { let known = $0.program(compiled.geometrySource); return (known, $0.looks[key], (known == nil ? $0.failures[compiled.geometrySource] : nil) ?? $0.failures[Self.name(key)]) }
         if let failure { throw failure }
@@ -178,8 +181,8 @@ public final class Renderer {
     /// The same, and builds what is missing. Other threads may draw meanwhile.
     @discardableResult
     public func prepare(_ scene: Scene, options: Options = Options()) throws -> Ready {
-        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing, fixesPasses: options.fixesPasses)
-        return Ready(scene: scene, options: options, compiled: compiled, program: try program(compiled), look: try lookPipeline(scene))
+        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing, fixesPasses: options.fixesPasses, adaptiveSampling: options.adaptiveSampling)
+        return Ready(scene: scene, options: options, compiled: compiled, program: try program(compiled), look: try lookPipeline(scene, options))
     }
 
     /// What is cut to a solid or stands behind mirrors is marched: a solved shape would need a rule of its own for every kind. So
@@ -200,7 +203,7 @@ public final class Renderer {
         let library: MTLLibrary
         do { library = try self.library(source) } catch { built.withLock { $0.failures[source] = error }; throw error }
         func pipeline(_ name: String) throws -> MTLComputePipelineState { try device.makeComputePipelineState(function: library.makeFunction(name: name)!) }
-        let made = Program(blocks: try pipeline("blocks"), lightBlocks: try pipeline("lightBlocks"), geometry: try pipeline("geometry"), nearby: compiled.marchesNearby ? try pipeline("nearby") : nil, orbits: compiled.gathers ? try pipeline("orbits") : nil, bake: compiled.gathers ? try pipeline("bake") : nil)
+        let made = Program(blocks: try pipeline("blocks"), lightBlocks: try pipeline("lightBlocks"), geometry: try pipeline("geometry"), nearby: compiled.marchesNearby ? try pipeline("nearby") : nil, orbits: compiled.gathers ? try pipeline("orbits") : nil, bake: compiled.gathers ? try pipeline("bake") : nil, emptied: compiled.adaptiveSampling ? try pipeline("emptied") : nil, interpolate: compiled.adaptiveSampling ? try pipeline("interpolate") : nil)
         let seconds = (ContinuousClock.now - start) / .seconds(1)
         built.withLock { $0.geometryCompiles += 1; $0.lastCompileSeconds = seconds; $0.programs[source] = made }
         return made
@@ -208,15 +211,15 @@ public final class Renderer {
 
     /// A surface is lit by the palette's lights, so there is none without one.
     private static func surface(_ scene: Scene) -> Surface? { scene.palette == nil ? nil : scene.surface }
-    private static func lookKey(_ scene: Scene) -> [String] { (surface(scene).map { [$0.function] } ?? []) + scene.atmospheres.map(\.function) }
+    private static func lookKey(_ scene: Scene, _ options: Options) -> [String] { (options.adaptiveSampling ? ["adaptive"] : []) + (surface(scene).map { [$0.function] } ?? []) + scene.atmospheres.map(\.function) }
     private static func name(_ look: [String]) -> String { "look:" + look.joined(separator: ",") }
 
     /// The look, by itself: another surface or atmosphere never compiles the shape again, unless it is the first to count how rays pass.
-    private func lookPipeline(_ scene: Scene) throws -> MTLComputePipelineState {
-        let key = Self.lookKey(scene), (known, failure) = built.withLock { ($0.looks[key], $0.failures[Self.name(key)]) }
+    private func lookPipeline(_ scene: Scene, _ options: Options) throws -> MTLComputePipelineState {
+        let key = Self.lookKey(scene, options), (known, failure) = built.withLock { ($0.looks[key], $0.failures[Self.name(key)]) }
         if let known { return known }; if let failure { throw failure }
         do {
-            let library = try library(ShaderLibrary.look(Self.surface(scene), scene.atmospheres)), made = try device.makeComputePipelineState(function: library.makeFunction(name: "look")!)
+            let library = try library(ShaderLibrary.look(Self.surface(scene), scene.atmospheres, adaptiveSampling: options.adaptiveSampling)), made = try device.makeComputePipelineState(function: library.makeFunction(name: "look")!)
             built.withLock { $0.looks[key] = made }; return made
         } catch { built.withLock { $0.failures[Self.name(key)] = error }; throw error }
     }
@@ -264,6 +267,7 @@ public final class Renderer {
         var scene = ready.scene; let surface = Self.surface(scene), options = ready.options, compiled = ready.compiled, program = ready.program
         if let sun = surface?.sun, let place = scene.nodes.first?.placement { scene.light = simd_normalize(place.rotation.act(sun)) }
         for (i, view) in views.enumerated() { fit(i, to: view, words: compiled.blockWords) }
+        if options.adaptiveSampling { for i in views.indices where eyes[i].list == nil { eyes[i].list = device.makeBuffer(length: (eyes[i].width * eyes[i].height + 4) * 4, options: .storageModePrivate); eyes[i].key = nil } }
         if compiled.countsPassing { for i in views.indices where eyes[i].passed == nil { eyes[i].passed = device.makeBuffer(length: eyes[i].width * eyes[i].height * 4, options: .storageModePrivate); eyes[i].key = nil } }
         let arena = SceneCompiler.pack(scene)
         precondition(arena.count == compiled.wordCount, "program and arena layout must match")
@@ -289,8 +293,21 @@ public final class Renderer {
             var frame = shared; frame.eye = SIMD4(view.eye, 0); frame.viewer = SIMD4(scene.mirrors?.seen(view.viewer) ?? view.viewer, simd_distance(view.eye, view.viewer)); frame.right = SIMD4(view.right, view.span.x); frame.up = SIMD4(view.up, view.span.y); frame.forward = SIMD4(view.forward, 0)
             frame.far = view.far; frame.size = SIMD2(UInt32(view.width), UInt32(view.height)); return frame
         }
+        struct Look { var sky: SIMD4<Float>, ambient: Float, count: UInt32, pad = SIMD2<Float>() }
+        var look = Look(sky: SIMD4(scene.sky, 0), ambient: scene.ambient, count: UInt32(scene.nodes.count))
+        // Each node's colour, and in `w` where its levels' own colours start. 0 is none. A level's `w` says whether it has one:
+        // where there is a palette, the others keep the palette's.
+        var colors = scene.nodes.map { SIMD4($0.color, 0) } + [SIMD4<Float>()]
+        for (i, node) in scene.nodes.enumerated() where !node.levelColors.isEmpty || !node.levelPulses.isEmpty {
+            colors[i].w = Float(colors.count)
+            colors += (0...node.levels).map { SIMD4(node.color(ofLevel: $0, at: scene.time), node.levelColors[$0] == nil && node.levelPulses[$0] == nil ? 0 : 1) }
+        }
+        let palette = scene.palette.flatMap { $0.stops.isEmpty ? nil : $0.packed(at: scene.time) } ?? [.zero]
+        let air = Self.air(scene, surface)
+        // What is interpolated goes by the finished colours, so such a frame is kept only while they stay.
+        let isAdaptive = options.adaptiveSampling, seen = isAdaptive ? [look.sky + SIMD4(0, 0, 0, look.ambient)] + colors + palette + (surface != nil || !scene.atmospheres.isEmpty ? air : []) : []
         // The light's map is not in it: it changes how fast shadows are found, not where they are.
-        let keys = zip(views, frames).map { view, frame in FrameKey(source: compiled.geometrySource, arena: arena, frame: withUnsafeBytes(of: frame) { Array($0) }, columns: view.columns, rows: view.rows, sharesRays: options.sharesRays, sharesShadows: options.sharesShadows) }
+        let keys = zip(views, frames).map { view, frame in FrameKey(source: compiled.geometrySource, arena: arena, frame: withUnsafeBytes(of: frame) { Array($0) }, columns: view.columns, rows: view.rows, sharesRays: options.sharesRays, sharesShadows: options.sharesShadows, look: seen, looks: isAdaptive ? Self.lookKey(scene, options) : []) }
         let drawn = views.indices.filter { !(keepsFrames && keys[$0] == eyes[$0].key) }
         if lightBuffers.isEmpty { lightBuffers = Self.lightSizes.map { let n = Int(Self.fineCells / $0); return device.makeBuffer(length: n * n * 4, options: .storageModePrivate)! } }
         if !drawn.isEmpty && shared.shadows != 0 && options.sharesShadows && compiled.hasMarchedNodes {
@@ -317,6 +334,28 @@ public final class Renderer {
         // A distance reads the viewer only where room is cleared around them. A camera that turns, or moves through a shape without
         // such room, finds the grid as it left it.
         let gridWanted = drawn.isEmpty || shared.grid.w <= 0 ? nil : GridKey(source: compiled.geometrySource, arena: arena, reads: [shared.grid, scene.clearing == nil ? .zero : frames[drawn[0]].viewer * SIMD4(1, 1, 1, 0), shared.clearing, shared.bounds, shared.edge, shared.mirrorsAt, shared.mirrorA, shared.mirrorB])
+        // Everything a pixel's hit takes, once `parent` says how far blocks of that size are clear.
+        func trace(_ encoder: MTLComputeCommandEncoder, _ i: Int, _ parent: UInt32, _ pixels: Pixels) {
+            let eye = eyes[i]; var pass = SIMD2<UInt32>(1, parent)
+            encoder.setBytes(&pass, length: 8, index: 2); encoder.setBuffer(eye.records, offset: 0, index: 4)
+            if let nearby = program.nearby { encoder.setComputePipelineState(nearby); dispatch(encoder, eye, pixels) }
+            encoder.setComputePipelineState(program.geometry); if let passed = eye.passed, compiled.countsPassing { encoder.setBuffer(passed, offset: 0, index: 7) }
+            dispatch(encoder, eye, pixels)
+            if let orbits = program.orbits {
+                // How many levels share the gradient. 0 for a shape without any.
+                bind(scene.nodes.map { UInt32($0.levels > 0 ? $0.levels + 1 : 0) } + [0], at: 8, to: encoder)
+                encoder.setBuffer(eye.orbits, offset: 0, index: 7); encoder.setComputePipelineState(orbits); dispatch(encoder, eye, pixels)
+            }
+        }
+        func paint(_ which: [Int], _ pixels: Pixels) { pass(\.look) { encoder in
+            encoder.setComputePipelineState(ready.look)
+            encoder.setBytes(&look, length: MemoryLayout<Look>.stride, index: 1); bind(colors, at: 2, to: encoder); bind(palette, at: 5, to: encoder); if surface != nil || !scene.atmospheres.isEmpty { bind(air, at: 8, to: encoder) }
+            for i in which {
+                encoder.setBytes(&frames[i], length: MemoryLayout<Frame>.stride, index: 0); encoder.setBuffer(eyes[i].edges, offset: 0, index: 6)
+                encoder.setBuffer(eyes[i].records, offset: 0, index: 3); encoder.setBuffer(eyes[i].picture, offset: 0, index: 4); encoder.setBuffer(eyes[i].orbits, offset: 0, index: 7); if scene.readsPassing { encoder.setBuffer(eyes[i].passed, offset: 0, index: 9) }
+                dispatch(encoder, eyes[i], pixels)
+            }
+        } }
         if !drawn.isEmpty { pass(\.geometry) { encoder in
             bind(arena, to: encoder); encoder.setBuffer(lightBuffers.last!, offset: 0, index: 5)
             if let bake = program.bake, let gridWanted, gridWanted != gridKey {   // the room kept clear is centred on the viewer, so one grid serves every eye
@@ -338,39 +377,26 @@ public final class Renderer {
                     }
                     encoder.setBuffer(eye.blocks.last!, offset: 0, index: 3)
                 }
-                var pass = SIMD2<UInt32>(1, parent)
-                encoder.setBytes(&pass, length: 8, index: 2); encoder.setBuffer(eye.records, offset: 0, index: 4)
-                if let nearby = program.nearby { encoder.setComputePipelineState(nearby); dispatch(encoder, eye.width, eye.height) }
-                encoder.setComputePipelineState(program.geometry); if let passed = eye.passed, compiled.countsPassing { encoder.setBuffer(passed, offset: 0, index: 7) }
-                dispatch(encoder, eye.width, eye.height)
-                if let orbits = program.orbits {
-                    // How many levels share the gradient. 0 for a shape without any.
-                    bind(scene.nodes.map { UInt32($0.levels > 0 ? $0.levels + 1 : 0) } + [0], at: 8, to: encoder)
-                    encoder.setBuffer(eye.orbits, offset: 0, index: 7); encoder.setComputePipelineState(orbits); dispatch(encoder, eye.width, eye.height)
-                }
+                trace(encoder, i, parent, isAdaptive ? .quarter : .all)
             }
         } }
         for i in drawn { eyes[i].key = keys[i] }; self.frames += drawn.count; if program.bake != nil, let gridWanted { gridKey = gridWanted }
-        struct Look { var sky: SIMD4<Float>, ambient: Float, count: UInt32, pad = SIMD2<Float>() }
-        var look = Look(sky: SIMD4(scene.sky, 0), ambient: scene.ambient, count: UInt32(scene.nodes.count))
-        // Each node's colour, and in `w` where its levels' own colours start. 0 is none. A level's `w` says whether it has one:
-        // where there is a palette, the others keep the palette's.
-        var colors = scene.nodes.map { SIMD4($0.color, 0) } + [SIMD4<Float>()]
-        for (i, node) in scene.nodes.enumerated() where !node.levelColors.isEmpty || !node.levelPulses.isEmpty {
-            colors[i].w = Float(colors.count)
-            colors += (0...node.levels).map { SIMD4(node.color(ofLevel: $0, at: scene.time), node.levelColors[$0] == nil && node.levelPulses[$0] == nil ? 0 : 1) }
-        }
-        let palette = scene.palette.flatMap { $0.stops.isEmpty ? nil : $0.packed(at: scene.time) } ?? [.zero]
-        let air = Self.air(scene, surface)
-        pass(\.look) { encoder in
-            encoder.setComputePipelineState(ready.look)
-            encoder.setBytes(&look, length: MemoryLayout<Look>.stride, index: 1); bind(colors, at: 2, to: encoder); bind(palette, at: 5, to: encoder); if surface != nil || !scene.atmospheres.isEmpty { bind(air, at: 8, to: encoder) }
-            for i in views.indices {
-                encoder.setBytes(&frames[i], length: MemoryLayout<Frame>.stride, index: 0); encoder.setBuffer(eyes[i].edges, offset: 0, index: 6)
-                encoder.setBuffer(eyes[i].records, offset: 0, index: 3); encoder.setBuffer(eyes[i].picture, offset: 0, index: 4); encoder.setBuffer(eyes[i].orbits, offset: 0, index: 7); if scene.readsPassing { encoder.setBuffer(eyes[i].passed, offset: 0, index: 9) }
-                dispatch(encoder, eyes[i].width, eyes[i].height)
+        guard let empty = program.emptied, let interpolate = program.interpolate else { paint(Array(views.indices), .all); return }
+        if drawn.isEmpty { return }
+        paint(drawn, .quarter)
+        pass(\.geometry) { encoder in
+            bind(arena, to: encoder); encoder.setBuffer(lightBuffers.last!, offset: 0, index: 5); if program.orbits != nil { encoder.setTexture(grid, index: 0) }
+            for i in drawn {
+                let eye = eyes[i]
+                encoder.setComputePipelineState(empty); encoder.setBuffer(eye.list, offset: 0, index: 0); dispatch(encoder, 1, 1)
+                encoder.setBytes(&frames[i], length: MemoryLayout<Frame>.stride, index: 0); encoder.setBuffer(eye.records, offset: 0, index: 3); encoder.setBuffer(eye.picture, offset: 0, index: 4)
+                encoder.setBuffer(eye.list, offset: 0, index: 10); encoder.setBuffer(eye.list, offset: 0, index: 11)
+                encoder.setComputePipelineState(interpolate); dispatch(encoder, (eye.width + 1) / 2, (eye.height + 1) / 2)
+                encoder.setBuffer(eye.blocks.last!, offset: 0, index: 3); encoder.setBuffer(eye.edges, offset: 0, index: 6)
+                trace(encoder, i, options.sharesRays && compiled.hasMarchedNodes ? Self.blockSizes.last! : 0, .listed)
             }
         }
+        paint(drawn, .listed)
     }
 
     /// What the atmospheres read: the way into the first shape's space, the time and the inverse of its size, then the surface's values and theirs.
@@ -444,6 +470,15 @@ public final class Renderer {
         if length <= 4096 { encoder.setBytes(values, length: length, index: index) } else { encoder.setBuffer(device.makeBuffer(bytes: values, length: length, options: .storageModeShared), offset: 0, index: index) }
     }
 
+    /// Every pixel, one in each 2 by 2, or those on the eye's list.
+    private enum Pixels { case all, quarter, listed }
+    private func dispatch(_ encoder: MTLComputeCommandEncoder, _ eye: Eye, _ pixels: Pixels) {
+        if pixels == .all { dispatch(encoder, eye.width, eye.height); return }
+        var listed: UInt32 = pixels == .listed ? 1 : 0
+        encoder.setBuffer(eye.list, offset: 0, index: 10); encoder.setBytes(&listed, length: 4, index: 11)
+        if pixels == .quarter { dispatch(encoder, (eye.width + 1) / 2, (eye.height + 1) / 2) }
+        else { encoder.dispatchThreadgroups(indirectBuffer: eye.list!, indirectBufferOffset: 0, threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1)) }
+    }
     private func dispatch(_ encoder: MTLComputeCommandEncoder, _ w: Int, _ h: Int) {
         encoder.dispatchThreads(MTLSize(width: w, height: h, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
     }

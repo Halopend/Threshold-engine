@@ -31,6 +31,15 @@ enum ShaderLibrary {
     }
     struct Record { float t; uint normal, owner; float light; };   // owner: the node, and from bit 24 its level.   // the hit record: all the look pass knows
     struct Paint { half4 orbit; half2 shade, unused; };   // what a palette colours by
+    // Which pixel a thread draws. With `ADAPTIVE` only some are drawn: first one in each 2 by 2, then those on a list, which
+    // starts with the size of its own dispatch and its length.
+    #if ADAPTIVE
+    #define PIXEL device const uint* list [[buffer(10)]], constant uint& listed [[buffer(11)]], uint2 at [[thread_position_in_grid]]
+    #define PICK if (listed && at.x >= list[3]) return; const uint2 id = listed ? uint2(list[4 + at.x] & 0xffff, list[4 + at.x] >> 16) : 2 * at;
+    #else
+    #define PIXEL uint2 id [[thread_position_in_grid]]
+    #define PICK
+    #endif
     struct SolvedHit { float t; float3 normal; int level; };   // level: of a repeat, 0 for its first shape
     constant uint kNothing = 0xffffffff;
     // The middle ray of a block of pixels, and how far from it the block's other rays are. `edges` is where the edges
@@ -979,8 +988,8 @@ enum ShaderLibrary {
     // it was. So where shapes lie behind folds, everything is marched up to there first, and solved from there
     // on. A pass of its own: few rays need it, and inside the geometry pass it slows them all.
     kernel void nearby(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], constant Pass& pass [[buffer(2)]],
-                       device const float* in [[buffer(3)]], device Record* out [[buffer(4)]], constant float* edges [[buffer(6)]], uint2 id [[thread_position_in_grid]]) {
-        float t = 0; if (pass.parent) { uint2 q = id / pass.parent; t = in[WORDS * (q.y * ((f.size.x + pass.parent - 1) / pass.parent) + q.x)]; }
+                       device const float* in [[buffer(3)]], device Record* out [[buffer(4)]], constant float* edges [[buffer(6)]], PIXEL) {
+        PICK float t = 0; if (pass.parent) { uint2 q = id / pass.parent; t = in[WORDS * (q.y * ((f.size.x + pass.parent - 1) / pass.parent) + q.x)]; }
         const Aim look = aim(id, 1, f, edges); const float3 eye = f.eye.xyz, rd = look.rd; const float pixel = look.pixel, stop = min(f.far, clearedReach(f)); Record r = { -1.0f, 0, kNothing, 0 }; int who = -1;
         for (int i = 0; i < int(f.steps) && t < stop; ++i) {
             float tear = 1e9f, e = marchAll(eye + t * rd, f, a, who, tear);
@@ -995,7 +1004,8 @@ enum ShaderLibrary {
     #if PASSING
                          device half2* passed [[buffer(7)]],
     #endif
-                         uint2 id [[thread_position_in_grid]]) {
+                         PIXEL) {
+        PICK
     #if PASSING
         float passing = 0, before = 0, last = 0, over = 1, taken = 0, step = 0;
     #endif
@@ -1112,8 +1122,8 @@ enum ShaderLibrary {
         }
     }
     kernel void orbits(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], device const Record* records [[buffer(4)]], constant float* edges [[buffer(6)]],
-                       device Paint* out [[buffer(7)]], constant uint* levels [[buffer(8)]], texture3d<float> grid [[texture(0)]], uint2 id [[thread_position_in_grid]]) {
-        const uint i = id.y * f.size.x + id.x; const Record r = records[i]; if (r.owner == kNothing) return;
+                       device Paint* out [[buffer(7)]], constant uint* levels [[buffer(8)]], texture3d<float> grid [[texture(0)]], PIXEL) {
+        PICK const uint i = id.y * f.size.x + id.x; const Record r = records[i]; if (r.owner == kNothing) return;
         const Aim look = aim(id, 1, f, edges); const float3 p = f.eye.xyz + r.t * look.rd, n = unpackNormal(r.normal); const uint node = r.owner & 0xffffff;
         float3 o = float3(1, 0.5f, 0.5f); if (f.passes > 0) o = orbitAt(SEEN(p), node, int(f.passes), f, a);
         // Each level of a repeat has an even share of the gradient, and is coloured by its middle.
@@ -1134,6 +1144,39 @@ enum ShaderLibrary {
         out[i] = { half4(half3(o), half(saturate(open))), half2(shade), half2(0) };
     }
     """ }
+
+    /// Between four drawn pixels lie three that are not. Where the four agree those are interpolated, depth too, and elsewhere they
+    /// go on the list. A look, not a law: what is thinner than two pixels can lie between four that agree.
+    static let interpolation = """
+    kernel void emptied(device uint* list [[buffer(0)]]) { list[0] = 0; list[1] = 1; list[2] = 1; list[3] = 0; }
+    kernel void interpolate(constant Frame& f [[buffer(0)]], device Record* records [[buffer(3)]], device uchar4* picture [[buffer(4)]], device uint* list [[buffer(10)]],
+                     device atomic_uint* counts [[buffer(11)]], uint2 cell [[thread_position_in_grid]]) {
+        const uint w = f.size.x; const uint2 id = 2 * cell; const uint i = id.y * w + id.x, at[3] = { i + 1, i + w, i + w + 1 };
+        const bool3 inside = bool3(id.x + 1 < w, id.y + 1 < f.size.y, id.x + 1 < w && id.y + 1 < f.size.y); bool agree = false;
+        if (id.x + 2 < w && id.y + 2 < f.size.y) {
+            const uint from[4] = { i, i + 2, i + 2 * w, i + 2 * w + 2 }; Record r[4]; int4 c[4], low = 255, high = 0; float near = 1e9f, far = 0; int hits = 0;
+            for (int k = 0; k < 4; ++k) {
+                r[k] = records[from[k]]; c[k] = int4(picture[from[k]]); low = min(low, c[k]); high = max(high, c[k]);
+                if (r[k].owner != kNothing) { ++hits; near = min(near, r[k].t); far = max(far, r[k].t); }
+            }
+            agree = all(high - low < 12) && (hits == 0 || (hits == 4 && far <= 1.05f * near));
+            if (agree) {
+                const int4 mixed[3] = { (c[0] + c[1] + 1) / 2, (c[0] + c[2] + 1) / 2, (c[0] + c[1] + c[2] + c[3] + 2) / 4 };
+                for (int k = 0; k < 3; ++k) {
+                    // What is evenly spaced on the screen is so in 1 / depth.
+                    Record m = r[0];
+                    if (hits) { const float a = 1.0f / r[0].t; m.t = k < 2 ? 2.0f / (a + 1.0f / r[k + 1].t) : 4.0f / (a + 1.0f / r[1].t + 1.0f / r[2].t + 1.0f / r[3].t); }
+                    records[at[k]] = m; picture[at[k]] = uchar4(mixed[k]);
+                }
+            }
+        }
+        // A SIMD group takes its places on the list together, so that neighbours stay neighbours there.
+        const uint count = agree ? 0 : uint(inside.x) + uint(inside.y) + uint(inside.z), before = simd_prefix_exclusive_sum(count), all = simd_sum(count);
+        uint start = 0; if (simd_is_first() && all) { start = atomic_fetch_add_explicit(counts + 3, all, memory_order_relaxed); atomic_fetch_max_explicit(counts, (start + all + 63) / 64, memory_order_relaxed); }
+        uint next = simd_broadcast_first(start) + before + 4;
+        if (!agree) for (int k = 0; k < 3; ++k) if (inside[k]) { const uint2 p = id + uint2(k != 1, k != 0); list[next++] = p.y << 16 | p.x; }
+    }
+    """
 
     /// The look pass has its own library. It reads the hit record and can never touch geometry.
     static let look = common + """
@@ -1228,7 +1271,8 @@ enum ShaderLibrary {
     }
     kernel void look(constant Frame& f [[buffer(0)]], constant Look& look [[buffer(1)]], constant float4* colors [[buffer(2)]],
                      device const Record* in [[buffer(3)]], device uchar4* out [[buffer(4)]], constant float* edges [[buffer(6)]],
-                     constant float4* palette [[buffer(5)]], device const Paint* orbits [[buffer(7)]] AIR_BUFFERS, uint2 id [[thread_position_in_grid]]) {
+                     constant float4* palette [[buffer(5)]], device const Paint* orbits [[buffer(7)]] AIR_BUFFERS, PIXEL) {
+        PICK
         const Record r = in[id.y * f.size.x + id.x]; AIR_READ
         const float left = kept(r, aim(id, 1, f, edges).rd, f);
         // Where the room behind the scene shows, nothing hit is clear. What glows there is added to the room.
