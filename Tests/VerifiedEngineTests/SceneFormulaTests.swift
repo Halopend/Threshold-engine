@@ -52,7 +52,7 @@ struct SceneFormulaTests {
             return try FormulaFile(data: JSONSerialization.data(withJSONObject: ["threshfx": 2, "effect": body]))
         }
         let renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!), side = 64, camera = Camera(eye: SIMD3(0, 0, 3)), middle = side * side / 2 + side / 2
-        func record(_ scene: Scene) throws -> Record { try renderer.render(scene, camera: camera, width: side, height: side); return renderer.records.contents().load(fromByteOffset: middle * MemoryLayout<Record>.stride, as: Record.self) }
+        func record(_ scene: Scene) throws -> Record { try renderer.render(scene, camera: camera, width: side, height: side, options: .init(hitSize: 0.1)); return renderer.records.contents().load(fromByteOffset: middle * MemoryLayout<Record>.stride, as: Record.self) }
         let stepped = try file("own"), plain = try file("")
         #expect(stepped.steps != nil && stepped.notes.isEmpty); #expect(plain.steps == nil && plain.notes.count == 1)
         var shape = stepped.formula(); let own = Scene(nodes: [Node(.formula(shape))]), usual = try record(Scene(nodes: [Node(.formula(plain.formula()))])), hit = try record(own)
@@ -100,11 +100,11 @@ struct SceneFormulaTests {
         #expect(plain.values.count == 33 && plain.values[27...].allSatisfy { $0 == 0 }); #expect(plain.count == 0)
         let renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!)
         func middle(_ shape: Formula, fixes: Bool = false) throws -> Float {
-            var options = Renderer.Options(); options.fixesPasses = fixes
+            var options = Renderer.Options(hitSize: 0.1); options.fixesPasses = fixes
             try renderer.render(Scene(nodes: [Node(.formula(shape))]), camera: Camera(eye: eye), width: 65, height: 65, options: options)
             return renderer.records.contents().assumingMemoryBound(to: Record.self)[32 * 65 + 32].t
         }
-        // A hit is half a pixel wide, about 0.05 from here: the balls are 0.1 apart.
+        // A ray stops a tenth of a pixel, about 0.01, before the ball: the balls are 0.1 apart.
         #expect(abs(try middle(plain) - 7.6) < 0.03)
         // From 8 away with a reach of 32 and a rate of 2: log 4 / log 2 = 2 more near the middle, so a radius of 0.6.
         let nearer = file.formula(finer: .init(eye: eye, reach: 32, rate: 2)); #expect(nearer.count == nil, "never written into the program")

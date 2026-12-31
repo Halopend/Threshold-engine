@@ -377,8 +377,9 @@ struct EngineTests {
             let d = ray(x, y); var t = Double.infinity
             for c in centres { let b = simd_dot(c - eye, d), h = half * half - simd_length_squared(c - eye - b * d); if h >= 0 { t = min(t, b - sqrt(h)) } }
             if t.isFinite { hits += 1 }
-            // Its distance is a little short, 13/9 at two levels, so it stops that much earlier.
-            if !agrees(drawn[y * size.0 + x], t, slack: 1.5, { s in centres.reduce(.infinity) { min($0, simd_length(eye + s * d - $1) - half) } }) { wrong += 1 }
+            // Its distance is a little short, 13/9 at two levels, so it stops that much earlier. Rays stop where they come within
+            // the hit distance, which is found along a straight line and so can be a little further out.
+            if !agrees(drawn[y * size.0 + x], t, slack: 2, { s in centres.reduce(.infinity) { min($0, simd_length(eye + s * d - $1) - half) } }) { wrong += 1 }
         } }
         #expect(hits > 700); #expect(wrong == 0, "\(wrong) of \(hits)")
     }
@@ -970,7 +971,7 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
             if hit {
                 let p = eye + end * d; var near = outside(p) < 1e-3
                 for i in 0..<4000 where !near {
-                    let a = Double(i) * 2.399963, z: Double = 1 - 2 * (Double(i) + 0.5) / 4000, w = (1 - z * z).squareRoot(), reach = 0.004 * Double(1 + i % 3)
+                    let a = Double(i) * 2.399963, z: Double = 1 - 2 * (Double(i) + 0.5) / 4000, w = (1 - z * z).squareRoot(), reach = 0.005 * Double(1 + i % 3)
                     let away = SIMD3<Double>(w * cos(a), w * sin(a), z)
                     near = outside(p + reach * away) < 0
                 }
@@ -1176,6 +1177,15 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
             ("order", { scene.nodes.swapAt(0, 1) }), ("fewer", { scene.nodes.removeLast() }), ("size", { size = (200, 90) }), ("shadows", { options.castsShadows = false }), ("sharing", { options.sharesRays = false }), ("hit size", { options.hitSize = 0.2 }), ("steps", { options.steps = 500 })]
         for (name, change) in changes { change(); #expect(try isNew(), "\(name)"); #expect(try !isNew(), "\(name), again") }
         #expect(made == 1 + changes.count)
+    }
+
+    @Test("A ray lands as near a surface whichever block it came from", arguments: ["Theli Pseudo Kleinian", "Kleinian", "Mandelbox"])
+    func evenLandings(name: String) throws {
+        let scene = Scene(nodes: [Node(.formula(Self.formulas[name]!.formula()), placement: Placement(scale: 0.8))]), shared = try draw(scene), alone = try draw(scene, .init(sharesRays: false))
+        // How far apart along the ray, in hit distances. Edges, where the two may hit another surface, do not count.
+        let hit = 0.5 * 2 * tan(camera.fieldOfView / 2) / Float(size.1), apart = zip(shared, alone).compactMap { a, b in a.owner == Record.nothing || b.owner == Record.nothing || abs(a.t - b.t) > 5 * hit * b.t ? nil : abs(a.t - b.t) / (hit * b.t) }
+        let mean = apart.reduce(0, +) / Float(max(apart.count, 1)); print("landings of \(name): \(mean) hit distances apart, \(apart.count) hits")
+        #expect(apart.count > 1000 && mean < 0.1, "\(mean) of \(apart.count)")
     }
 
     @Test("Adaptive sampling is off by default, leaves no pixel undrawn at any size, and is close to every pixel drawn", arguments: [(320, 180), (321, 181), (1, 1), (2, 3)])

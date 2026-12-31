@@ -1056,6 +1056,9 @@ enum ShaderLibrary {
                 const float stop = min(hit.t, f.far); int who = -1; PIECE(piece)
     #if STEPPED
                 t = max(t, f.stepping.x); float before_e = 0, came = 0;
+    #else
+                // How far outside the hit distance the ray was one step ago, and how long that step was.
+                float outside = 0, moved = 0;
     #endif
                 for (int i = 0; i < int(f.steps) && t < stop; ++i) {
                     float tear = 1e9f, e = marchRest(ALONG(piece, eye, rd, t), f, a, who, tear);
@@ -1067,6 +1070,11 @@ enum ShaderLibrary {
                     if (e < touching) {
     #if PASSING
                         const float spare = (touching - e) / (over + touching - e); before -= last * spare; taken -= step * spare;
+    #endif
+    #if !STEPPED
+                        // A ray stops anywhere within the hit distance, depending on where its block let it start, and colours that
+                        // change with depth showed that as squares. So it goes back to where it came within it.
+                        if (moved > 0) t -= moved * (touching - e) / (outside + touching - e);
     #endif
                         landed = true; break;
                     }
@@ -1084,7 +1092,8 @@ enum ShaderLibrary {
                     const float jump = nextJump(ALONG(piece, eye, rd, t), WAY(piece, rd), a); before_e = e;
                     if (move >= jump) { t += jump; t += 2e-6f * max(t, length(eye)); came = 0; } else { t += move; came = move; }
     #else
-                    t += kTears ? min(e, tear + 0.25f * pixel * t + 1e-5f) : e;   // to the tear, and just across (step_to_cut)
+                    const float on = kTears ? min(e, tear + 0.25f * pixel * t + 1e-5f) : e;   // to the tear, and just across (step_to_cut)
+                    outside = e - touching; moved = on < e ? 0.0f : on; t += on;   // what lies across a tear says nothing of this side
     #endif
                 }
                 if (landed) {
