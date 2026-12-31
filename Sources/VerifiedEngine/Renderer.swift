@@ -205,6 +205,8 @@ public final class Renderer {
     /// A scene whose programs are built, so that drawing it never waits for a compiler.
     public struct Ready {
         public let scene: Scene
+        /// Whether all rays come from one line. Scenes that are solved, not marched, go without.
+        public var isWavefront: Bool { compiled.sharesQueue }
         fileprivate let options: Options, compiled: CompiledScene, program: Program, look: MTLComputePipelineState
     }
 
@@ -484,6 +486,8 @@ public final class Renderer {
                 }
             }
             for i in drawn { eyes[i].key = keys[i] }; self.frames += drawn.count; if program.bake != nil, let gridWanted { gridKey = gridWanted }
+            // An eye that saw nothing new may still have new colours.
+            if !isAdaptive, drawn.count < views.count { paint(views.indices.filter { !drawn.contains($0) }, .all) }
             return
         }
         func finish(_ drawn: [Int], _ painted: [Int]) {
