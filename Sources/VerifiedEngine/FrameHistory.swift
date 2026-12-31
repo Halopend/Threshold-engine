@@ -1,3 +1,4 @@
+import Foundation
 import Metal
 import simd
 
@@ -11,6 +12,8 @@ public final class FrameHistory {
     /// How far from the colours around it, in their own spread, a remembered colour may be.
     public var room: Float = 1.25
 
+    /// Linear light for each of the 256 values that a picture holds: nine pixels are read for every one shown, and a power for each colour is slow.
+    private static let linear: [Float] = (0..<256).map { let c = Float($0) / 255; return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
     private struct Place { var eye = SIMD4<Float>(), right = SIMD4<Float>(), up = SIMD4<Float>(), forward = SIMD4<Float>() }
     private struct Gather { var now = Place(), was = Place(), traced = SIMD2<UInt32>(), shown = SIMD2<UInt32>(), shift = SIMD2<Float>(), longest: Float = 0, room: Float = 0, isFresh: UInt32 = 0, pad = SIMD3<UInt32>() }
     private struct Eye { var view: EyeView, edges: MTLBuffer, pictures: [MTLTexture], distances: [MTLTexture], last: Int }
@@ -68,7 +71,7 @@ public final class FrameHistory {
     /// Takes in the pictures that `renderer` made of the traced views, in the same command buffer or an earlier one.
     public func encode(_ renderer: Renderer, traced: [EyeView], shown: [EyeView], to command: MTLCommandBuffer) {
         while eyes.count < shown.count { eyes.append(nil) }
-        let encoder = command.makeComputeCommandEncoder()!; encoder.label = "Frame History"; encoder.setComputePipelineState(pipeline)
+        let encoder = command.makeComputeCommandEncoder()!; encoder.label = "Frame History"; encoder.setComputePipelineState(pipeline); encoder.setBytes(Self.linear, length: 1024, index: 5)
         for (i, view) in shown.enumerated() {
             let edges = view.columns + view.rows, buffer = device.makeBuffer(bytes: edges, length: edges.count * 4, options: .storageModeShared)!
             let old = eyes[i].flatMap { $0.view.width == view.width && $0.view.height == view.height ? $0 : nil }
@@ -99,13 +102,12 @@ public final class FrameHistory {
     struct Record { float t; uint normal, owner; float light; };
     struct Place { float4 eye, right, up, forward; };   // eye.w: how far is drawn
     struct Gather { Place now, was; uint2 traced, shown; float2 shift; float longest, room; uint isFresh; uint3 pad; };
-    static float3 decoded(float3 c) { return select(pow((c + 0.055f) / 1.055f, 2.4f), c / 12.92f, c <= 0.04045f); }
     // Evenly seen steps, as brightness and two colours apart: what lies between two colours stays between them.
     static float3 apart(float3 c) { c = sqrt(max(c, 0.0f)); return float3(0.25f * (c.r + c.b) + 0.5f * c.g, 0.5f * (c.r - c.b), 0.5f * c.g - 0.25f * (c.r + c.b)); }
     static float3 joined(float3 y) { const float a = y.x - y.z; const float3 c = max(float3(a + y.y, y.x + y.z, a - y.y), 0.0f); return c * c; }
     // Which of the uneven columns, or rows, looks towards `x`, and where in it. Neighbours have nearly the same width, so a few steps find it.
     static float along(float x, constant float* edges, uint count, float i) {
-        for (int n = 0; n < 6; ++n) { const uint k = uint(clamp(i, 0.0f, float(count - 1))); i = float(k) + (x - edges[k]) / (edges[k + 1] - edges[k]); }
+        for (int n = 0; n < 3; ++n) { const uint k = uint(clamp(i, 0.0f, float(count - 1))); i = float(k) + (x - edges[k]) / (edges[k + 1] - edges[k]); }
         return i;
     }
     // Between pixels without the blur that straight mixing adds at every frame: Catmull-Rom, in five looks.
@@ -117,21 +119,25 @@ public final class FrameHistory {
         const float k0 = w.x * w0.y, k1 = w0.x * w.y, k2 = w.x * w.y, k3 = w3.x * w.y, k4 = w.x * w3.y;
         return max((k0 * from.sample(smooth, float2(b.x, a.y)) + k1 * from.sample(smooth, float2(a.x, b.y)) + k2 * from.sample(smooth, b) + k3 * from.sample(smooth, float2(d.x, b.y)) + k4 * from.sample(smooth, float2(b.x, d.y))) / (k0 + k1 + k2 + k3 + k4), 0.0f);
     }
-    kernel void gather(constant Gather& g [[buffer(0)]], device const uchar4* picture [[buffer(1)]], device const Record* records [[buffer(2)]], constant float* edges [[buffer(3)]], constant float* wasEdges [[buffer(4)]],
+    kernel void gather(constant Gather& g [[buffer(0)]], device const uchar4* picture [[buffer(1)]], device const Record* records [[buffer(2)]], constant float* edges [[buffer(3)]], constant float* wasEdges [[buffer(4)]], constant float* linear [[buffer(5)]],
                        texture2d<float> was [[texture(0)]], texture2d<float> wasFar [[texture(1)]], texture2d<float, access::write> out [[texture(2)]], texture2d<float, access::write> far [[texture(3)]], uint2 id [[thread_position_in_grid]]) {
         // This frame: the nine traced pixels around, by how near their rays went to this pixel's middle.
         const float2 share = float2(g.traced) / float2(g.shown), at = (float2(id) + 0.5f) * share - g.shift; const int2 mid = int2(floor(at));
-        float4 close = 0, wide = 0; float closest = 0, widest = 0, near = g.now.eye.w; float3 mean = 0, square = 0;
-        for (int y = -1; y <= 1; ++y) { for (int x = -1; x <= 1; ++x) {
-            const int2 p = clamp(mid + int2(x, y), int2(0), int2(g.traced) - 1); const uint i = uint(p.y) * g.traced.x + uint(p.x);
-            const float4 stored = float4(picture[i]) / 255.0f, c = float4(decoded(stored.rgb), stored.a); const float2 off = float2(p) + 0.5f - at, d = off / share;
-            const float k = exp(-2.3f * dot(d, d)), l = exp(-2.3f * dot(off, off)); close += k * c; closest += k; wide += l * c; widest += l;
-            const float3 s = apart(c.rgb); mean += s; square += s * s;
-            if (records[i].owner != 0xffffffff) near = min(near, records[i].t);
+        const int2 last = int2(g.traced) - 1; const float2 off = float2(mid) + 0.5f - at;   // a weight is one across times one down
+        const float3 across = off.x + float3(-1, 0, 1), down = off.y + float3(-1, 0, 1), kx = exp(-2.3f * across * across / (share.x * share.x)), ky = exp(-2.3f * down * down / (share.y * share.y)), lx = exp(-2.3f * across * across), ly = exp(-2.3f * down * down);
+        float4 close = 0, wide = 0; float near = g.now.eye.w; float3 mean = 0, square = 0;
+        for (int y = 0; y < 3; ++y) { const uint row = uint(clamp(mid.y + y - 1, 0, last.y)) * g.traced.x; for (int x = 0; x < 3; ++x) {
+            const uint i = row + uint(clamp(mid.x + x - 1, 0, last.x)); const uchar4 stored = picture[i]; const float4 c = float4(linear[stored.r], linear[stored.g], linear[stored.b], float(stored.a) / 255.0f);
+            close += kx[x] * ky[y] * c; wide += lx[x] * ly[y] * c; const float3 s = apart(c.rgb); mean += s; square += s * s;
+            if ((x == 1) == (y == 1)) { const float t = records[i].t; if (t >= 0) near = min(near, t); }   // the middle and the corners
         } }
+        const float closest = (kx.x + kx.y + kx.z) * (ky.x + ky.y + ky.z), widest = (lx.x + lx.y + lx.z) * (ly.x + ly.y + ly.z);
         // What the display is told: the distance of the ray that went nearest to this pixel's middle, not of the nearest thing around.
-        const int2 own = clamp(mid, int2(0), int2(g.traced) - 1); const Record hit = records[own.y * int(g.traced.x) + own.x]; const float shown = hit.owner == 0xffffffff ? g.now.eye.w : hit.t;
-        mean /= 9.0f; const float3 spread = g.room * sqrt(max(square / 9.0f - mean * mean, 0.0f)) + 0.004f;
+        const int2 own = clamp(mid, int2(0), last); const float hit = records[own.y * int(g.traced.x) + own.x].t, shown = hit < 0 ? g.now.eye.w : hit;
+        mean /= 9.0f; const float3 differ = max(square / 9.0f - mean * mean, 0.0f), spread = g.room * sqrt(differ) + 0.004f;
+        // All alike: whatever is remembered would be held to this one colour, so nothing is looked up. It counts as new, or it would linger beside an edge that comes.
+        const float solid = wide.a / widest;
+        if (max3(differ.x, differ.y, differ.z) < 1e-6f && (solid < 0.001f || solid > 0.999f)) { out.write(float4(wide.rgb / widest, round(solid)), id); far.write(float4(near, 1.0f, shown, 0), id); return; }
         // Where this was one frame ago. What is hit is lined up by its place, what is not by its direction alone.
         constant float* rows = edges + g.shown.x + 1; constant float* wasRows = wasEdges + g.shown.x + 1;
         const float2 look = 0.5f * float2(edges[id.x] + edges[id.x + 1], rows[id.y] + rows[id.y + 1]);
