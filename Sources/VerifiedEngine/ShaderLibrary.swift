@@ -38,7 +38,7 @@ enum ShaderLibrary {
     #endif
     #if ADAPTIVE
     #define PIXEL device const uint* list [[buffer(10)]], constant uint& listed [[buffer(11)]], uint2 at [[thread_position_in_grid]]
-    #define PICK if (listed == 1 && at.x >= list[3]) return; const uint2 id = listed == 1 ? uint2(list[4 + at.x] & 0xffff, list[4 + at.x] >> 16 & 0x7fff) : (listed ? 4 : EVERY) * at;
+    #define PICK if (listed == 1 && at.x >= list[3]) return; const uint2 id = listed == 1 ? uint2(list[4 + at.x] & 0xffff, list[4 + at.x] >> 16) : (listed ? 4 : EVERY) * at;
     #else
     #define PIXEL uint2 id [[thread_position_in_grid]]
     #define PICK
@@ -1205,9 +1205,6 @@ enum ShaderLibrary {
     #if ADAPTIVE
                       device const uint* list [[buffer(10)]], constant uint& listed [[buffer(11)]],
     #endif
-    #if COSTLYFIRST
-                      device const uint* costly [[buffer(14)]],
-    #endif
     #if QUEUED
                       device uint* hits [[buffer(8)]], device atomic_uint* hitHead [[buffer(9)]],
     #endif
@@ -1237,21 +1234,11 @@ enum ShaderLibrary {
                 place = simd_broadcast_first(place); const uint mine = place + simd_prefix_exclusive_sum(idle); const uint2 tiles = (f.size + 32 * every.x - 1) / (32 * every.x); uint count = tiles.x * tiles.y * 1024;
     #if ADAPTIVE
                 if (listed == 1) count = list[3];
-    #if COSTLYFIRST
-                if (listed == 1) count += costly[3];
-    #endif
     #endif
                 more = place + many < count;
                 if (!on && mine < count) {
     #if ADAPTIVE
-                    if (listed == 1) {
-    #if COSTLYFIRST
-                        const uint first = costly[3], entry = mine < first ? costly[4 + mine] : list[4 + mine - first]; on = mine < first || !(entry >> 31);
-    #else
-                        const uint entry = list[4 + mine]; on = true;
-    #endif
-                        id = uint2(entry & 0xffff, entry >> 16 & 0x7fff);
-                    } else
+                    if (listed == 1) { on = true; id = uint2(list[4 + mine] & 0xffff, list[4 + mine] >> 16); } else
     #endif
                     { const uint tile = mine >> 10; id = (32 * uint2(tile % tiles.x, tile / tiles.x) + uint2(mine & 7, mine >> 3 & 3) + uint2(mine >> 5 & 3, mine >> 7 & 7) * uint2(8, 4)) * every.x; on = all(id < f.size); }
     #else
@@ -1492,30 +1479,17 @@ enum ShaderLibrary {
     /// Between four drawn pixels lie three that are not. Where the four agree those are interpolated, depth too, and elsewhere they
     /// go on the list. A look, not a law: what is thinner than two pixels can lie between four that agree.
     static let interpolation = """
-    #if defined(COSTLYFIRST) && COSTLYFIRST
-    #define COSTLY_BUFFERS device uint* first [[buffer(13)]], device atomic_uint* firstHead [[buffer(14)]],
-    #define COSTLY_PUT { const uint mineCostly = costly ? count : 0, allCostly = simd_sum(mineCostly), beforeCostly = simd_prefix_exclusive_sum(mineCostly); if (allCostly) { uint s = 0; if (simd_is_first()) s = atomic_fetch_add_explicit(firstHead + 3, allCostly, memory_order_relaxed); s = simd_broadcast_first(s) + beforeCostly + 4; if (costly) for (int k = 0; k < 3; ++k) if (WANTED(k)) { const uint2 p = id + GAP * uint2(k != 1, k != 0); first[s++] = p.y << 16 | p.x; } } }
-    #else
-    #undef COSTLYFIRST
-    #define COSTLYFIRST 0
-    #define COSTLY_BUFFERS
-    #define COSTLY_PUT
-    #endif
-    #define GAP 1
-    #define WANTED(K) (!agree && inside[K])
     kernel void emptied(device uint* list [[buffer(0)]]) { list[0] = 0; list[1] = 1; list[2] = 1; list[3] = 0; }
     kernel void interpolate(constant Frame& f [[buffer(0)]], device Record* records [[buffer(3)]], device uchar4* picture [[buffer(4)]], device uint* list [[buffer(10)]],
-                     device atomic_uint* counts [[buffer(11)]], COSTLY_BUFFERS device Paint* paint [[buffer(7)]], uint2 cell [[thread_position_in_grid]]) {
+                     device atomic_uint* counts [[buffer(11)]], device Paint* paint [[buffer(7)]], uint2 cell [[thread_position_in_grid]]) {
         const uint w = f.size.x; const uint2 id = 2 * cell; const uint i = id.y * w + id.x, at[3] = { i + 1, i + w, i + w + 1 };
-        const bool3 inside = bool3(id.x + 1 < w, id.y + 1 < f.size.y, id.x + 1 < w && id.y + 1 < f.size.y); bool agree = false, costly = false;
+        const bool3 inside = bool3(id.x + 1 < w, id.y + 1 < f.size.y, id.x + 1 < w && id.y + 1 < f.size.y); bool agree = false;
         if (id.x + 2 < w && id.y + 2 < f.size.y) {
             const uint from[4] = { i, i + 2, i + 2 * w, i + 2 * w + 2 }; Record r[4]; int4 c[4], low = 255, high = 0; float near = 1e9f, far = 0; int hits = 0;
             for (int k = 0; k < 4; ++k) {
                 r[k] = records[from[k]]; c[k] = int4(picture[from[k]]); low = min(low, c[k]); high = max(high, c[k]);
                 if (r[k].owner != kNothing) { ++hits; near = min(near, r[k].t); far = max(far, r[k].t); }
             }
-            // A ray near an edge goes past one shape and on to the next: it takes the most steps.
-            costly = hits % 4 != 0 || (hits == 4 && far > 1.05f * near);
             agree = all(high - low < 12) && (hits == 0 || (hits == 4 && far <= 1.05f * near));
             if (agree) {
                 const int4 mixed[3] = { (c[0] + c[1] + 1) / 2, (c[0] + c[2] + 1) / 2, (c[0] + c[1] + c[2] + c[3] + 2) / 4 };
@@ -1535,28 +1509,21 @@ enum ShaderLibrary {
         const uint count = agree ? 0 : uint(inside.x) + uint(inside.y) + uint(inside.z), before = simd_prefix_exclusive_sum(count), all = simd_sum(count);
         uint start = 0; if (simd_is_first() && all) { start = atomic_fetch_add_explicit(counts + 3, all, memory_order_relaxed); atomic_fetch_max_explicit(counts, (start + all + 63) / 64, memory_order_relaxed); }
         uint next = simd_broadcast_first(start) + before + 4;
-        if (!agree) for (int k = 0; k < 3; ++k) if (inside[k]) { const uint2 p = id + uint2(k != 1, k != 0); list[next++] = p.y << 16 | p.x | (COSTLYFIRST && costly ? 1u << 31 : 0u); }
-        COSTLY_PUT
+        if (!agree) for (int k = 0; k < 3; ++k) if (inside[k]) { const uint2 p = id + uint2(k != 1, k != 0); list[next++] = p.y << 16 | p.x; }
     }
     """
     /// The same between rays four pixels apart, for every second pixel. Each is only filled in where one look at the shape says that the surface is there.
     static let settling = """
-    #undef GAP
-    #undef WANTED
-    #define GAP 2
-    #define WANTED(K) wanted[K]
     kernel void settle(constant Arena& a [[buffer(1)]], constant float* edges [[buffer(6)]], device const float* clear [[buffer(12)]], constant Frame& f [[buffer(0)]], device Record* records [[buffer(3)]], device uchar4* picture [[buffer(4)]], device uint* list [[buffer(10)]],
-                     device atomic_uint* counts [[buffer(11)]], COSTLY_BUFFERS device Paint* paint [[buffer(7)]], uint2 cell [[thread_position_in_grid]]) {
+                     device atomic_uint* counts [[buffer(11)]], device Paint* paint [[buffer(7)]], uint2 cell [[thread_position_in_grid]]) {
         const uint w = f.size.x; const uint2 id = 4 * cell; const uint i = id.y * w + id.x, at[3] = { i + 2, i + 2 * w, i + 2 * w + 2 };
-        const bool3 inside = bool3(id.x + 2 < w, id.y + 2 < f.size.y, id.x + 2 < w && id.y + 2 < f.size.y); bool agree = false, costly = false; bool3 settled = false;
+        const bool3 inside = bool3(id.x + 2 < w, id.y + 2 < f.size.y, id.x + 2 < w && id.y + 2 < f.size.y); bool agree = false; bool3 settled = false;
         if (id.x + 4 < w && id.y + 4 < f.size.y) {
             const uint from[4] = { i, i + 4, i + 4 * w, i + 4 * w + 4 }; Record r[4]; int4 c[4], low = 255, high = 0; float near = 1e9f, far = 0; int hits = 0;
             for (int k = 0; k < 4; ++k) {
                 r[k] = records[from[k]]; c[k] = int4(picture[from[k]]); low = min(low, c[k]); high = max(high, c[k]);
                 if (r[k].owner != kNothing) { ++hits; near = min(near, r[k].t); far = max(far, r[k].t); }
             }
-            // A ray near an edge goes past one shape and on to the next: it takes the most steps.
-            costly = hits % 4 != 0 || (hits == 4 && far > 1.05f * near);
             agree = all(high - low < 12) && (hits == 0 || (hits == 4 && far <= 1.05f * near));
             if (agree) {
                 const int4 mixed[3] = { (c[0] + c[1] + 1) / 2, (c[0] + c[2] + 1) / 2, (c[0] + c[1] + c[2] + c[3] + 2) / 4 };
@@ -1584,8 +1551,7 @@ enum ShaderLibrary {
         const bool3 wanted = inside && !settled; const uint count = uint(wanted.x) + uint(wanted.y) + uint(wanted.z), before = simd_prefix_exclusive_sum(count), all = simd_sum(count);
         uint start = 0; if (simd_is_first() && all) { start = atomic_fetch_add_explicit(counts + 3, all, memory_order_relaxed); atomic_fetch_max_explicit(counts, (start + all + 63) / 64, memory_order_relaxed); }
         uint next = simd_broadcast_first(start) + before + 4;
-        for (int k = 0; k < 3; ++k) if (wanted[k]) { const uint2 p = id + 2 * uint2(k != 1, k != 0); list[next++] = p.y << 16 | p.x | (COSTLYFIRST && costly ? 1u << 31 : 0u); }
-        COSTLY_PUT
+        for (int k = 0; k < 3; ++k) if (wanted[k]) { const uint2 p = id + 2 * uint2(k != 1, k != 0); list[next++] = p.y << 16 | p.x; }
     }
     """
 
