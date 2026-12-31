@@ -1,5 +1,6 @@
 import Foundation
 import Metal
+import Synchronization
 import Testing
 import simd
 @testable import VerifiedEngine
@@ -687,24 +688,51 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
         scene.atmospheres = []; let none = try draw(0); #expect(faded.light - none.light < (whole.light - none.light) / 2)
     }
 
-    /// Written into the program, the number of passes lets the loop be written out. The shape is the same one.
-    @Test("A formula's passes can be written into its program: the same hits, and a program for each number")
+    /// Fixed in the pipelines, the number of passes lets the loop be written out. The shape is the same one.
+    @Test("A formula's passes can be fixed in its pipelines: the same hits, one library, and a program for each number")
     func fixedPasses() throws {
-        let file = Self.formulas["Menger Sponge"]!, camera = Camera(eye: SIMD3(0, 0, 3.2)), renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!), side = 256
-        func scene(_ passes: Int) -> Scene { Scene(nodes: [Node(.formula(file.formula(iterations: passes)))]) }
-        func draw(_ fixes: Bool) throws -> [Record] {
+        let asked = Mutex<[String]>([]), device = MTLCreateSystemDefaultDevice()!
+        let renderer = try Renderer(device: device) { source in asked.withLock { $0.append(source) }; return nil }
+        let file = Self.formulas["Menger Sponge"]!, camera = Camera(eye: SIMD3(0, 0, 3.2)), side = 256
+        // The same formula twice, with a number for each.
+        func scene(_ passes: Int, _ others: Int) -> Scene {
+            Scene(nodes: [Node(.formula(file.formula(iterations: passes)), placement: Placement(position: SIMD3(-0.7, 0, 0), scale: 0.5)), Node(.formula(file.formula(iterations: others)), placement: Placement(position: SIMD3(0.7, 0, 0), scale: 0.5))])
+        }
+        func draw(_ scene: Scene, fixes: Bool) throws -> [Record] {
             var options = Renderer.Options(castsShadows: false); options.fixesPasses = fixes
-            try renderer.render(scene(4), camera: camera, width: side, height: side, options: options)
+            try renderer.render(scene, camera: camera, width: side, height: side, options: options)
             return Array(UnsafeBufferPointer(start: renderer.records.contents().assumingMemoryBound(to: Record.self), count: side * side))
         }
-        let live = try draw(false), fixed = try draw(true), hits = live.count { $0.owner != Record.nothing }
-        let moved = zip(live, fixed).count { ($0.owner == Record.nothing) != ($1.owner == Record.nothing) || $0.owner != Record.nothing && abs($0.t - $1.t) > 1e-4 * $0.t }
-        #expect(hits > side * side / 10 && moved == 0, "\(moved) of \(hits) hits moved")
-        var options = Renderer.Options(); let before = Renderer.sources(for: scene(4), options: options)
-        #expect(before == Renderer.sources(for: scene(5), options: options), "live, the number is a value")
-        options.fixesPasses = true
-        #expect(Renderer.sources(for: scene(4), options: options) != Renderer.sources(for: scene(5), options: options) && Renderer.sources(for: scene(4), options: options) != before)
-        #expect(Renderer.sources(for: scene(-2), options: options) == Renderer.sources(for: scene(-3), options: options), "a number that cannot be a name stays a value")
+        for (passes, others) in [(4, 1), (1, 3)] {
+            let frames = renderer.frames, live = try draw(scene(passes, others), fixes: false), fixed = try draw(scene(passes, others), fixes: true), hits = live.count { $0.owner != Record.nothing }
+            let moved = zip(live, fixed).count { $0.owner != $1.owner || $0.owner != Record.nothing && abs($0.t - $1.t) > 1e-4 * $0.t }
+            #expect(renderer.frames == frames + 2, "each was drawn"); #expect(hits > side * side / 20 && moved == 0, "\(moved) of \(hits) hits moved")
+        }
+        #expect(renderer.geometryCompiles == 3, "one that reads the numbers, and one for each pair of them")
+        let shape = SceneCompiler.compile(scene(4, 1)).geometrySource; #expect(asked.withLock { $0.count { $0 == shape } } == 1, "one library for all")
+        func fixed(_ scene: Scene) -> CompiledScene { SceneCompiler.compile(scene, fixesPasses: true) }
+        #expect(fixed(scene(4, 1)).geometrySource == shape && fixed(scene(5, 2)).geometrySource == shape)
+        #expect(fixed(scene(4, 1)).fixedPasses == [0: 4, 1: 1] && SceneCompiler.compile(scene(4, 1)).fixedPasses.isEmpty)
+        #expect(fixed(scene(-2, 3)).fixedPasses == [1: 3], "a number that cannot be one of passes stays a value")
+    }
+
+    @Test("Passes fixed by a constant draw exactly what the number written in the source draws")
+    func fixedPassesPicture() throws {
+        let device = MTLCreateSystemDefaultDevice()!, side = 256
+        @Sendable func written(_ source: String) -> String {
+            source.replacingOccurrences(of: "if (is_function_constant_defined(kPasses0)) return ", with: "return ").replacingOccurrences(of: "(p, v, kPasses0)", with: "(p, v, 4)")
+        }
+        let constant = try Renderer(device: device), text = try Renderer(device: device) { $0.contains("kPasses0") ? try? device.makeLibrary(source: written($0), options: nil) : nil }
+        for name in ["Menger Sponge", "Mandelbox", "Mandelbulb"] {
+            var scene = Scene(nodes: [Node(.formula(Self.formulas[name]!.formula(iterations: 4)))]); scene.palette = Palette()
+            #expect(!written(SceneCompiler.compile(scene).geometrySource).contains("(p, v, kPasses0)"))
+            func picture(_ renderer: Renderer, fixes: Bool) throws -> [UInt8] {
+                var options = Renderer.Options(); options.fixesPasses = fixes; try renderer.render(scene, camera: Camera(eye: SIMD3(0, 0, 3.2)), width: side, height: side, options: options)
+                return Array(UnsafeRawBufferPointer(start: renderer.picture.contents(), count: side * side * 4)) + Array(UnsafeRawBufferPointer(start: renderer.records.contents(), count: side * side * MemoryLayout<Record>.stride))
+            }
+            let a = try picture(constant, fixes: true), b = try picture(text, fixes: false)
+            #expect(Set(a).count > 20 && a == b, "\(name): \(zip(a, b).count { $0 != $1 }) bytes differ")
+        }
     }
 
     /// The count is a look, so a block may make it for its rays. What it may not do is move what they hit.

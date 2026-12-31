@@ -174,8 +174,9 @@ public struct Formula: Sendable {
     public var facing: String?
     /// The distance in fewer passes, with the arguments of `function`: for soft shadows. For one with steps.
     public var fewer: String?
-    /// Which of its values is a whole number of passes, for a function that also takes it as a third argument, an `int`. A
-    /// program may then be made for that number alone, with the loop written out: faster, and a change of it compiles.
+    /// Which of its values is a whole number of passes, for a function that also takes it as a third argument, an `int`.
+    /// Pipelines may then be made for that number alone, with the loop written out: faster, and a change of it makes them again.
+    /// Not where the number follows the eye, which `eyeValues` says.
     public var count: Int?
     /// Where the values that follow the eye begin, if any. They are not the shape's, so nothing eases them.
     public var eyeValues: Int?

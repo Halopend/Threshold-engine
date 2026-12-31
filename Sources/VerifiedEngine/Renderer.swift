@@ -67,7 +67,7 @@ public final class Renderer {
         /// How many steps an atmosphere that asks for them reads as 1.
         public var countedSteps = 100
         /// Makes the program for the number of passes each formula has now: up to a fifth faster where a formula's loop has no
-        /// way out but its count. A change of that number then compiles, as adding a transform does.
+        /// way out but its count. A change of that number then makes the pipelines again, from the library that is there.
         public var fixesPasses = false
         /// Adaptive sampling: draws every second pixel each way, interpolates between four that agree in depth and colour, and draws the rest.
         /// Fewer rays, but what is thinner than two pixels can be missed, and a frame is only kept while its look stays too.
@@ -89,23 +89,28 @@ public final class Renderer {
     fileprivate struct Program { let blocks, lightBlocks, geometry: MTLComputePipelineState, nearby, orbits, bake, emptied, interpolate: MTLComputePipelineState? }
     /// What was built so far. Behind a lock, so that one thread can build while another draws.
     private struct Built: @unchecked Sendable {
-        var programs: [String: Program] = [:], geometryCompiles = 0, lastCompileSeconds = 0.0
+        var programs: [CompiledScene.Key: Program] = [:], geometryCompiles = 0, lastCompileSeconds = 0.0
         /// One for each surface and list of atmospheres, by their functions' names.
         var looks: [[String]: MTLComputePipelineState] = [:]
-        /// Source that did not compile, so a window asking 60 times a second is told, not kept waiting.
+        /// The compiled source of the shapes, which programs with other numbers of passes are made from too.
+        var libraries: [String: any MTLLibrary] = [:]
+        /// Source that did not compile, so a window asking 60 times a second is told, not kept waiting. It fails for every number of passes.
         var failures: [String: any Error] = [:]
+        /// Programs that could not be made from source that did compile. Another number of passes may still work.
+        var programFailures: [CompiledScene.Key: any Error] = [:]
         /// The program asked for last. A scene is asked for again every frame, and finding it by its long source hashed all
         /// of that text: most of the time `ready` took. This compares the text instead and hashes nothing.
-        var last: (source: String, program: Program)?
-        mutating func program(_ source: String) -> Program? {
-            if let last, last.source == source { return last.program }
-            guard let known = programs[source] else { return nil }
-            last = (source, known); return known
+        var last: (key: CompiledScene.Key, program: Program)?
+        mutating func program(_ key: CompiledScene.Key) -> Program? {
+            if let last, last.key == key { return last.program }
+            guard let known = programs[key] else { return nil }
+            last = (key, known); return known
         }
+        func failure(_ key: CompiledScene.Key) -> (any Error)? { failures[key.source] ?? programFailures[key] }
     }
     private let built = Mutex(Built())
     /// What the light's map was made for. The camera is not in it, unless a formula takes more iterations nearer the eye: its shape then follows the eye.
-    private struct LightKey: Equatable { let source: String, arena: [Float], light: SIMD3<Float> }
+    private struct LightKey: Equatable { let program: CompiledScene.Key, arena: [Float], light: SIMD3<Float> }
     private var lightKey: LightKey?, lightBuffers: [MTLBuffer] = [], lightCells: UInt32 = 0
     private static let lightSizes: [UInt32] = [16, 4, 1]
     /// A quick map while the scene or the light changes, a finer one once they hold still.
@@ -113,9 +118,9 @@ public final class Renderer {
     /// Maps made so far. Moving the camera must not raise it, but for a formula that takes more iterations nearer the eye.
     public private(set) var lightMaps = 0
     /// Everything the hit record depends on. While it stays the same, the record is kept and only the look runs.
-    private struct FrameKey: Equatable { let source: String, arena: [Float], frame: [UInt8], columns: [Float], rows: [Float], sharesRays: Bool, sharesShadows: Bool, look: [SIMD4<Float>], looks: [String] }
+    private struct FrameKey: Equatable { let program: CompiledScene.Key, arena: [Float], frame: [UInt8], columns: [Float], rows: [Float], sharesRays: Bool, sharesShadows: Bool, look: [SIMD4<Float>], looks: [String] }
     /// What the grid of distances was made from: the shape, and what a distance reads of a frame. While these stay, so does the grid.
-    private struct GridKey: Equatable { let source: String, arena: [Float], reads: [SIMD4<Float>] }
+    private struct GridKey: Equatable { let program: CompiledScene.Key, arena: [Float], reads: [SIMD4<Float>] }
     private var gridKey: GridKey?
     /// What is kept for each eye.
     private struct Eye {
@@ -172,7 +177,7 @@ public final class Renderer {
     public func ready(_ scene: Scene, options: Options = Options()) throws -> Ready? {
         let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing, fixesPasses: options.fixesPasses, adaptiveSampling: options.adaptiveSampling), key = Self.lookKey(scene, options)
         // A program that is built did not fail, so its source is not looked up among the failures.
-        let (program, look, failure) = built.withLock { let known = $0.program(compiled.geometrySource); return (known, $0.looks[key], (known == nil ? $0.failures[compiled.geometrySource] : nil) ?? $0.failures[Self.name(key)]) }
+        let (program, look, failure) = built.withLock { let known = $0.program(compiled.key); return (known, $0.looks[key], (known == nil ? $0.failure(compiled.key) : nil) ?? $0.failures[Self.name(key)]) }
         if let failure { throw failure }
         guard let program, let look else { return nil }
         return Ready(scene: scene, options: options, compiled: compiled, program: program, look: look)
@@ -197,15 +202,21 @@ public final class Renderer {
     }
 
     private func program(_ compiled: CompiledScene) throws -> Program {
-        let source = compiled.geometrySource, (known, failure) = built.withLock { let known = $0.program(source); return (known, known == nil ? $0.failures[source] : nil) }
+        let key = compiled.key, (known, failure, kept) = built.withLock { let known = $0.program(key); return (known, known == nil ? $0.failure(key) : nil, $0.libraries[key.source]) }
         if let known { return known }; if let failure { throw failure }
         let start = ContinuousClock.now
         let library: MTLLibrary
-        do { library = try self.library(source) } catch { built.withLock { $0.failures[source] = error }; throw error }
-        func pipeline(_ name: String) throws -> MTLComputePipelineState { try device.makeComputePipelineState(function: library.makeFunction(name: name)!) }
-        let made = Program(blocks: try pipeline("blocks"), lightBlocks: try pipeline("lightBlocks"), geometry: try pipeline("geometry"), nearby: compiled.marchesNearby ? try pipeline("nearby") : nil, orbits: compiled.gathers ? try pipeline("orbits") : nil, bake: compiled.gathers ? try pipeline("bake") : nil, emptied: compiled.adaptiveSampling ? try pipeline("emptied") : nil, interpolate: compiled.adaptiveSampling ? try pipeline("interpolate") : nil)
+        do { library = try kept ?? self.library(key.source) } catch { built.withLock { $0.failures[key.source] = error }; throw error }
+        built.withLock { $0.libraries[key.source] = library }
+        // Without a value for its constant, a formula reads its number of passes.
+        let constants = MTLFunctionConstantValues()
+        for (index, passes) in key.fixedPasses { var passes = Int32(passes); constants.setConstantValue(&passes, type: .int, index: index) }
+        func pipeline(_ name: String) throws -> MTLComputePipelineState { try device.makeComputePipelineState(function: library.makeFunction(name: name, constantValues: constants)) }
+        let made: Program
+        do { made = Program(blocks: try pipeline("blocks"), lightBlocks: try pipeline("lightBlocks"), geometry: try pipeline("geometry"), nearby: compiled.marchesNearby ? try pipeline("nearby") : nil, orbits: compiled.gathers ? try pipeline("orbits") : nil, bake: compiled.gathers ? try pipeline("bake") : nil, emptied: compiled.adaptiveSampling ? try pipeline("emptied") : nil, interpolate: compiled.adaptiveSampling ? try pipeline("interpolate") : nil)
+        } catch { built.withLock { $0.programFailures[key] = error }; throw error }
         let seconds = (ContinuousClock.now - start) / .seconds(1)
-        built.withLock { $0.geometryCompiles += 1; $0.lastCompileSeconds = seconds; $0.programs[source] = made }
+        built.withLock { $0.geometryCompiles += 1; $0.lastCompileSeconds = seconds; $0.programs[key] = made }
         return made
     }
 
@@ -307,11 +318,11 @@ public final class Renderer {
         // What is interpolated goes by the finished colours, so such a frame is kept only while they stay.
         let isAdaptive = options.adaptiveSampling, seen = isAdaptive ? [look.sky + SIMD4(0, 0, 0, look.ambient)] + colors + palette + (surface != nil || !scene.atmospheres.isEmpty ? air : []) : []
         // The light's map is not in it: it changes how fast shadows are found, not where they are.
-        let keys = zip(views, frames).map { view, frame in FrameKey(source: compiled.geometrySource, arena: arena, frame: withUnsafeBytes(of: frame) { Array($0) }, columns: view.columns, rows: view.rows, sharesRays: options.sharesRays, sharesShadows: options.sharesShadows, look: seen, looks: isAdaptive ? Self.lookKey(scene, options) : []) }
+        let keys = zip(views, frames).map { view, frame in FrameKey(program: compiled.key, arena: arena, frame: withUnsafeBytes(of: frame) { Array($0) }, columns: view.columns, rows: view.rows, sharesRays: options.sharesRays, sharesShadows: options.sharesShadows, look: seen, looks: isAdaptive ? Self.lookKey(scene, options) : []) }
         let drawn = views.indices.filter { !(keepsFrames && keys[$0] == eyes[$0].key) }
         if lightBuffers.isEmpty { lightBuffers = Self.lightSizes.map { let n = Int(Self.fineCells / $0); return device.makeBuffer(length: n * n * 4, options: .storageModePrivate)! } }
         if !drawn.isEmpty && shared.shadows != 0 && options.sharesShadows && compiled.hasMarchedNodes {
-            let lightWanted = LightKey(source: compiled.geometrySource, arena: arena, light: scene.light)
+            let lightWanted = LightKey(program: compiled.key, arena: arena, light: scene.light)
             let wanted = lightWanted == lightKey ? Self.fineCells : Self.quickCells
             shared.lightCells = wanted; for i in frames.indices { frames[i].lightCells = wanted }
             if lightWanted != lightKey || lightCells != wanted {
@@ -333,7 +344,7 @@ public final class Renderer {
 
         // A distance reads the viewer only where room is cleared around them. A camera that turns, or moves through a shape without
         // such room, finds the grid as it left it.
-        let gridWanted = drawn.isEmpty || shared.grid.w <= 0 ? nil : GridKey(source: compiled.geometrySource, arena: arena, reads: [shared.grid, scene.clearing == nil ? .zero : frames[drawn[0]].viewer * SIMD4(1, 1, 1, 0), shared.clearing, shared.bounds, shared.edge, shared.mirrorsAt, shared.mirrorA, shared.mirrorB])
+        let gridWanted = drawn.isEmpty || shared.grid.w <= 0 ? nil : GridKey(program: compiled.key, arena: arena, reads: [shared.grid, scene.clearing == nil ? .zero : frames[drawn[0]].viewer * SIMD4(1, 1, 1, 0), shared.clearing, shared.bounds, shared.edge, shared.mirrorsAt, shared.mirrorA, shared.mirrorB])
         // Everything a pixel's hit takes, once `parent` says how far blocks of that size are clear.
         func trace(_ encoder: MTLComputeCommandEncoder, _ i: Int, _ parent: UInt32, _ pixels: Pixels) {
             let eye = eyes[i]; var pass = SIMD2<UInt32>(1, parent)
