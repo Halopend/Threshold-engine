@@ -726,9 +726,14 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
         #expect(Double(moved) < 0.005 * Double(hits), "\(moved) of \(hits) hits moved")
         #expect(off < 6, "colours differ by \(off) of 255 on average")
         #expect(abs(light(shared.colors) - light(alone.colors)) < 0.02 * light(alone.colors), "as bright")
-        // Steps come in whole numbers, and blocks would show in them. Such a scene keeps its program and its picture.
-        scene.atmospheres = [Self.atmospheres[2].atmosphere()]; let counted = try draw(false), compiles = renderer.geometryCompiles, same = try draw(true)
-        #expect(renderer.geometryCompiles == compiles && counted.colors == same.colors)
+        // The same for steps, by themselves and together with the glow.
+        for both in [false, true] {
+            scene.atmospheres = [Self.atmospheres[2].atmosphere()] + (both ? [Self.atmospheres[1].atmosphere([0: 2])] : []); let counted = try draw(false), handed = try draw(true)
+            let moved = zip(counted.hits, handed.hits).count { ($0.owner == Record.nothing) != ($1.owner == Record.nothing) || abs($0.t - $1.t) > 0.02 * $0.t }
+            let off = zip(counted.colors, handed.colors).reduce(0.0) { $0 + abs(Double($1.0.x) - Double($1.1.x)) } / Double(side * side)
+            #expect(Double(moved) < 0.005 * Double(hits), "\(moved) of \(hits) hits moved")
+            #expect(off < 6 && abs(light(handed.colors) - light(counted.colors)) < 0.02 * light(counted.colors), "colours differ by \(off), brightness \(light(counted.colors)) and \(light(handed.colors))")
+        }
     }
 
     /// The numbers are what the app's own code packs for the same files.
