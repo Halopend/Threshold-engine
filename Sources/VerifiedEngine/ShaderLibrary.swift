@@ -1057,7 +1057,7 @@ enum ShaderLibrary {
     #if RELAXED
                     // As far as a plane in the direction the distance has changed so far would allow.
                     if (moved > 0) slant = mix(slant, clamp((e - bound) / moved, -1.0f, 0.8f), 0.6f);
-                    const float longer = min(2.0f / (1.0f - slant), RELAXED_MOST);
+                    const float longer = e < RELAXED_NEAR * touching ? 1.0f : min(2.0f / (1.0f - slant), RELAXED_MOST);
     #endif
     #if PASSING && !RELAXED
                     const float near = 0.0008f * t, touch = max(near + 0.0005f * f.unit, kPixels * pixel * t), counted = max(kNear - e / f.unit, 0.0f) * seen(t, f);

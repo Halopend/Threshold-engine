@@ -203,7 +203,7 @@ public enum SceneCompiler {
         \(own)
         \(ShaderLibrary.geometryPasses)
         \(regroupsRays ? [ShaderLibrary.regrouping, ShaderLibrary.geometry(waits: true), ShaderLibrary.geometry("resumed", waits: true, resumes: true)].joined(separator: "\n") : ShaderLibrary.geometry())
-        \(refillsLanes && bent.isEmpty ? (takesLongSteps && stepped == nil && !tears ? "#undef RELAXED\n#define RELAXED 1\n#define RELAXED_MOST \(Renderer.longest)f\n" : "") + "#define SHAREDQUEUE \(sharesQueue ? 1 : 0)\n#define IDLE \(Renderer.idle)\n#define QUEUED \(queuesHits ? 1 : 0)\n#define TURN \(Renderer.turn)\n#define RAYS \(Renderer.chunk)\n" + ShaderLibrary.refilling : "")
+        \(refillsLanes && bent.isEmpty ? (takesLongSteps && stepped == nil && !tears ? "#undef RELAXED\n#define RELAXED 1\n#define RELAXED_MOST \(Renderer.longest)f\n#define RELAXED_NEAR \(Renderer.plainWithin)f\n" : "") + "#define SHAREDQUEUE \(sharesQueue ? 1 : 0)\n#define IDLE \(Renderer.idle)\n#define QUEUED \(queuesHits ? 1 : 0)\n#define TURN \(Renderer.turn)\n#define RAYS \(Renderer.chunk)\n" + ShaderLibrary.refilling : "")
         #define PALETTE \(scene.palette != nil)
         #define INVERSE \(Renderer.inverse)
         #define EYES \(sharesEyes ? 1 : 0)

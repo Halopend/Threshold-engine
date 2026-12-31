@@ -160,7 +160,9 @@ public final class Renderer {
     private lazy var heads = device.makeBuffer(length: 16 * 64, options: .storageModePrivate)!
     static let inverse = 4096
     /// How many times its clear way a step may be.
-    nonisolated(unsafe) public static var longest: Float = 4
+    nonisolated(unsafe) public static var longest: Float = 2
+    /// Nearer than this many hit distances steps are plain, so that rays land as they always did.
+    nonisolated(unsafe) public static var plainWithin: Float = 0
     /// How many steps the lanes take before idle ones look for a new ray.
     nonisolated(unsafe) public static var turn = 6
     /// How many lanes must be idle before a group asks for more, and how many groups there are, with one line for all.
