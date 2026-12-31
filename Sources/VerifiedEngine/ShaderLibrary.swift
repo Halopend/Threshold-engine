@@ -1027,6 +1027,17 @@ enum ShaderLibrary {
     /// One step of a ray, written out in the loops that take it: as a function it made every marched shape a third to a half slower.
     static let step = """
                     float tear = 1e9f, e = marchRest(ALONG(piece, eye, rd, t), f, a, who, tear);
+    #if RELAXED
+                    // The last step was longer than the way that was known to be clear. Where the clear ways before and after it do not meet, something
+                    // may lie between: the ray goes back to where a plain step ends, and takes back what it counted beyond. (Clear.union)
+                    if (moved > bound + e) {
+                        t += bound - moved;
+    #if PASSING
+                        { const float beyond = 1.0f - bound / moved; passing -= beyond * added.x; before -= beyond * added.y; last -= beyond * added.y; taken -= beyond * added.z; }
+    #endif
+                        moved = bound; slant = -1.0f; continue;
+                    }
+    #endif
     #if STEPPED
                     const float cone = f.stepping.w * t, near_e = f.stepping.y + f.stepping.z * t, touching = max(near_e, cone);
     #else
@@ -1043,10 +1054,19 @@ enum ShaderLibrary {
     #endif
                         landed = true; break;
                     }
+    #if RELAXED
+                    // As far as a plane in the direction the distance has changed so far would allow.
+                    if (moved > 0) slant = mix(slant, clamp((e - bound) / moved, -1.0f, 0.8f), 0.6f);
+                    const float longer = min(2.0f / (1.0f - slant), RELAXED_MOST);
+    #endif
     #if PASSING
                     const float near = 0.0008f * t, touch = max(near + 0.0005f * f.unit, kPixels * pixel * t), counted = max(kNear - e / f.unit, 0.0f) * seen(t, f);
-                    last = counted * clamp(1.5f * e / max(near, 1e-9f) - 1.0f, 0.0f, 1.0f); over = e - touching;
-                    passing += counted * min(e / touch, 1.0f); before += last; step = min(e / touch, 1.0f); taken += step * min((f.far - t) / e, 1.0f);
+                    last = counted * clamp(1.5f * e / max(near, 1e-9f) - 1.0f, 0.0f, 1.0f); over = e - touching; step = min(e / touch, 1.0f);
+    #if RELAXED
+                    last *= longer; over = longer * e - touching; added = float3(longer * counted * step, last, step * min((f.far - t) / e, longer)); passing += added.x; before += added.y; taken += added.z; step *= longer;
+    #else
+                    passing += counted * step; before += last; taken += step * min((f.far - t) / e, 1.0f);
+    #endif
     #if SHARED & 1
                     { const float more = clamp(owed / e, -1.0f, 1.0f); passing += more * counted * step; before += more * last; taken += more * step; owed = 0; }
     #endif
@@ -1056,6 +1076,8 @@ enum ShaderLibrary {
                     const float move = cone < near_e || (came > 0 && e >= before_e) ? e : min(e, 2.0f * e - 1.8f * touching);
                     const float jump = nextJump(ALONG(piece, eye, rd, t), WAY(piece, rd), a); before_e = e;
                     if (move >= jump) { t += jump; t += 2e-6f * max(t, length(eye)); came = 0; } else { t += move; came = move; }
+    #elif RELAXED
+                    outside = e - touching; bound = e; moved = longer * e; t += moved;
     #else
                     const float on = kTears ? min(e, tear + 0.25f * pixel * t + 1e-5f) : e;   // to the tear, and just across (step_to_cut)
                     outside = e - touching; moved = on < e ? 0.0f : on; t += on;   // what lies across a tear says nothing of this side
@@ -1167,6 +1189,12 @@ enum ShaderLibrary {
     /// lanes idle only while the last few finish. What follows a hit is a pass of its own, over full groups of neighbours.
     static let refilling = """
     constant uint kRays = RAYS;
+    kernel void blanked(device uint* list [[buffer(0)]]) { list[0] = 0; list[1] = 1; list[2] = 1; list[3] = 0; }
+    static void put(device atomic_uint* list, device uint* ids, bool wants, uint2 id) {
+        const uint all = simd_sum(uint(wants)), mine = simd_prefix_exclusive_sum(uint(wants)); if (all == 0) return; uint start = 0;
+        if (simd_is_first()) { start = atomic_fetch_add_explicit(list + 3, all, memory_order_relaxed); atomic_fetch_max_explicit(list, (start + all + 63) / 64, memory_order_relaxed); }
+        start = simd_broadcast_first(start); if (wants) ids[4 + start + mine] = id.x | id.y << 16;
+    }
     kernel void chunks(device const uint* list [[buffer(0)]], device uint* groups [[buffer(1)]]) { groups[0] = (list[3] + kRays - 1) / kRays; groups[1] = 1; groups[2] = 1; }
     kernel void trace(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], constant Pass& pass [[buffer(2)]],
                       device const float* in [[buffer(3)]], device Record* out [[buffer(4)]], constant float* edges [[buffer(6)]],
@@ -1176,11 +1204,20 @@ enum ShaderLibrary {
     #if ADAPTIVE
                       device const uint* list [[buffer(10)]], constant uint& listed [[buffer(11)]],
     #endif
+    #if QUEUED
+                      device uint* hits [[buffer(8)]], device atomic_uint* hitHead [[buffer(9)]],
+    #endif
+    #if SHAREDQUEUE
+                      device atomic_uint* line [[buffer(13)]],
+    #endif
                       constant uint2& every [[buffer(12)]], uint2 chunk [[threadgroup_position_in_grid]]) {
         const float3 eye = f.eye.xyz; uint taken_rays = 0; bool on = false, more = true;
         uint2 id = 0; float3 rd = 0; float pixel = 0, t = 0, stop = 0; int i = 0, who = -1, solved = -1; float solvedAt = 0; PIECE(piece)
     #if PASSING
         float passing = 0, before = 0, last = 0, over = 1, taken = 0, step = 0, owed = 0;
+    #endif
+    #if RELAXED
+        float bound = 0, slant = 0; float3 added = 0;
     #endif
     #if STEPPED
         float before_e = 0, came = 0;
@@ -1188,6 +1225,22 @@ enum ShaderLibrary {
         float outside = 0, moved = 0;
     #endif
         while (true) {
+    #if SHAREDQUEUE
+            // Every SIMD group takes from one line, a good part of its lanes at a time, so none is left with a few long rays while there is work.
+            const uint idle = uint(!on), many = simd_sum(idle);
+            if (more && many >= IDLE) {
+                uint place = 0; if (simd_is_first()) place = atomic_fetch_add_explicit(line, many, memory_order_relaxed);
+                place = simd_broadcast_first(place); const uint mine = place + simd_prefix_exclusive_sum(idle); const uint2 tiles = (f.size + 32 * every.x - 1) / (32 * every.x); uint count = tiles.x * tiles.y * 1024;
+    #if ADAPTIVE
+                if (listed) count = list[3];
+    #endif
+                more = place + many < count;
+                if (!on && mine < count) {
+    #if ADAPTIVE
+                    if (listed) { on = true; id = uint2(list[4 + mine] & 0xffff, list[4 + mine] >> 16); } else
+    #endif
+                    { const uint tile = mine >> 10; id = (32 * uint2(tile % tiles.x, tile / tiles.x) + uint2(mine & 7, mine >> 3 & 3) + uint2(mine >> 5 & 3, mine >> 7 & 7) * uint2(8, 4)) * every.x; on = all(id < f.size); }
+    #else
             if (more) {
                 const uint idle = uint(!on), mine = taken_rays + simd_prefix_exclusive_sum(idle); taken_rays += simd_sum(idle); more = taken_rays < kRays;
                 if (!on && mine < kRays) {
@@ -1195,6 +1248,7 @@ enum ShaderLibrary {
                     if (listed) { const uint at = chunk.x * kRays + mine; on = at < list[3]; if (on) id = uint2(list[4 + at] & 0xffff, list[4 + at] >> 16); } else
     #endif
                     { id = (chunk * uint2(16, every.y) + uint2(mine & 7, mine >> 3 & 3) + uint2(mine >> 5 & 1, mine >> 6 & 3) * uint2(8, 4) + uint2(0, 16 * (mine >> 8))) * every.x; on = all(id < f.size); }
+    #endif
                     if (on) {
                         const Aim look = aim(id, 1, f, edges); rd = look.rd; pixel = look.pixel; SolvedHit hit = solveAll(eye, rd, a, solved); solvedAt = hit.t; stop = min(hit.t, f.far); t = 0; i = 0; who = -1;
     #if BEHIND_MIRRORS
@@ -1216,6 +1270,9 @@ enum ShaderLibrary {
     #else
                         outside = 0; moved = 0;
     #endif
+    #if RELAXED
+                        bound = 0; slant = 0; added = 0;
+    #endif
                     }
                 }
             }
@@ -1228,6 +1285,9 @@ enum ShaderLibrary {
                 if (landed || t >= stop || i >= int(f.steps)) {
                     on = false; const int owner = landed ? who : solved;
                     out[id.y * f.size.x + id.x] = { owner < 0 ? -1.0f : landed ? t : solvedAt, landed ? 1u : 0u, uint(owner), 0 };
+    #if QUEUED
+                    put(hitHead, hits, owner >= 0, id);
+    #endif
     #if PASSING
                     passed[id.y * f.size.x + id.x] = half2(half(0.25f * (owner < 0 ? passing : before)), half(min(taken / f.countedSteps, 1.0f)));
     #endif
@@ -1268,12 +1328,6 @@ enum ShaderLibrary {
         const uint2 at = uint2(share * float(INVERSE)); int x = int(inverse[at.x]), y = int(inverse[INVERSE + at.y]);
         for (int k = 0; k < 3; ++k) { x += share.x * (last.x - first.x) + first.x >= edges[x + 1] ? 1 : 0; y += (rows[y + 1] - to.y) * (last.y - first.y) <= 0 ? 1 : 0; x = min(x, int(g.size.x) - 1); y = min(y, int(g.size.y) - 1); }
         part = float2((to.x - edges[x]) / (edges[x + 1] - edges[x]), (to.y - rows[y]) / (rows[y + 1] - rows[y])); return uint2(x, y);
-    }
-    kernel void blanked(device uint* list [[buffer(0)]]) { list[0] = 0; list[1] = 1; list[2] = 1; list[3] = 0; }
-    static void put(device atomic_uint* list, device uint* ids, bool wants, uint2 id) {
-        const uint all = simd_sum(uint(wants)), mine = simd_prefix_exclusive_sum(uint(wants)); if (all == 0) return; uint start = 0;
-        if (simd_is_first()) { start = atomic_fetch_add_explicit(list + 3, all, memory_order_relaxed); atomic_fetch_max_explicit(list, (start + all + 63) / 64, memory_order_relaxed); }
-        start = simd_broadcast_first(start); if (wants) ids[4 + start + mine] = id.x | id.y << 16;
     }
     kernel void borrow(constant Frame& f [[buffer(0)]], constant Pass& pass [[buffer(2)]], device const float* in [[buffer(3)]], device Record* out [[buffer(4)]], constant float* edges [[buffer(6)]],
     #if PASSING

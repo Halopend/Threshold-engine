@@ -79,6 +79,14 @@ public final class Renderer {
         public var refillsLanes = false
         /// The second eye takes what the first one saw, where the shared rays prove that nothing stands in front, and traces the rest.
         public var sharesEyes = false
+        /// Rays step further than what is known to be clear and check afterwards that nothing was passed. Fewer steps for the same hits.
+        public var takesLongSteps = false
+        /// Both eyes, and passes that do not need each other, run at once, so the GPU does not run empty at the end of each.
+        public var overlaps = false
+        /// Normals, shadows and what a surface is coloured by are only worked out for a packed list of hits.
+        public var queuesHits = false
+        /// All groups of lanes take their next rays from one line for the whole eye.
+        public var sharesQueue = false
         public init(strategy: Strategy = .solved, isExact: Bool = false, sharesRays: Bool = true, sharesShadows: Bool = true, castsShadows: Bool = true, hitSize: Float = 0.5, steps: Int = 1000, isLocked: Bool = false) {
             self.isLocked = isLocked; self.isExact = isExact
             self.hitSize = hitSize; self.steps = steps; self.castsShadows = castsShadows; self.strategy = strategy; self.sharesRays = sharesRays; self.sharesShadows = sharesShadows
@@ -132,7 +140,7 @@ public final class Renderer {
     /// What is kept for each eye.
     private struct Eye {
         var width = 0, height = 0, words = 1, key: FrameKey?, columns: [Float] = [], rows: [Float] = []
-        var records: MTLBuffer!, picture: MTLBuffer!, edges: MTLBuffer!, blocks: [MTLBuffer] = [], orbits: MTLBuffer!, passed: MTLBuffer?, list: MTLBuffer?, shadeList: MTLBuffer?, traceList: MTLBuffer?, inverse: MTLBuffer!
+        var records: MTLBuffer!, picture: MTLBuffer!, edges: MTLBuffer!, blocks: [MTLBuffer] = [], orbits: MTLBuffer!, passed: MTLBuffer?, list: MTLBuffer?, shadeList: MTLBuffer?, traceList: MTLBuffer?, inverse: MTLBuffer!, chunked: MTLBuffer!, line: MTLBuffer!
     }
     private var eyes = [Eye()]
     /// Turn off to time frames, or to compare them.
@@ -149,8 +157,14 @@ public final class Renderer {
     private var waiting: [MTLBuffer] = []
     private lazy var heads = device.makeBuffer(length: 16 * 64, options: .storageModePrivate)!
     static let inverse = 4096
+    /// How many times its clear way a step may be.
+    nonisolated(unsafe) public static var longest: Float = 4
     /// How many steps the lanes take before idle ones look for a new ray.
-    nonisolated(unsafe) public static var turn = 8
+    nonisolated(unsafe) public static var turn = 6
+    /// How many lanes must be idle before a group asks for more, and how many groups there are, with one line for all.
+    nonisolated(unsafe) public static var idle = 4, workers = 1024
+    /// For timing: the stages after this many are left out.
+    nonisolated(unsafe) public static var stages = Int.max
     /// How many rays a SIMD group is given: on the screen a stretch 16 pixels wide.
     nonisolated(unsafe) public static var chunk = 128
     private lazy var chunked = device.makeBuffer(length: 16, options: .storageModePrivate)!
@@ -168,7 +182,7 @@ public final class Renderer {
     /// The source of every program that drawing `scene` takes, for an app that compiles them beforehand.
     public static func sources(for scene: Scene, options: Options = Options()) -> [String] {
         let options = fitting(options, scene)
-        return [ShaderLibrary.look(nil, []), SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing, fixesPasses: options.fixesPasses, adaptiveSampling: options.adaptiveSampling, regroupsRays: options.regroupsRays, refillsLanes: options.refillsLanes, sharesEyes: options.sharesEyes).geometrySource,
+        return [ShaderLibrary.look(nil, []), SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing, fixesPasses: options.fixesPasses, adaptiveSampling: options.adaptiveSampling, regroupsRays: options.regroupsRays, refillsLanes: options.refillsLanes, sharesEyes: options.sharesEyes, takesLongSteps: options.takesLongSteps, overlaps: options.overlaps, queuesHits: options.queuesHits, sharesQueue: options.sharesQueue).geometrySource,
                 ShaderLibrary.look(surface(scene), scene.atmospheres, adaptiveSampling: options.adaptiveSampling)]
     }
 
@@ -192,7 +206,7 @@ public final class Renderer {
 
     /// The scene with its programs, or nil while they are not built. Never compiles. Throws when they are known not to compile.
     public func ready(_ scene: Scene, options: Options = Options()) throws -> Ready? {
-        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing, fixesPasses: options.fixesPasses, adaptiveSampling: options.adaptiveSampling, regroupsRays: options.regroupsRays, refillsLanes: options.refillsLanes, sharesEyes: options.sharesEyes), key = Self.lookKey(scene, options)
+        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing, fixesPasses: options.fixesPasses, adaptiveSampling: options.adaptiveSampling, regroupsRays: options.regroupsRays, refillsLanes: options.refillsLanes, sharesEyes: options.sharesEyes, takesLongSteps: options.takesLongSteps, overlaps: options.overlaps, queuesHits: options.queuesHits, sharesQueue: options.sharesQueue), key = Self.lookKey(scene, options)
         // A program that is built did not fail, so its source is not looked up among the failures.
         let (program, look, failure) = built.withLock { let known = $0.program(compiled.key); return (known, $0.looks[key], (known == nil ? $0.failure(compiled.key) : nil) ?? $0.failures[Self.name(key)]) }
         if let failure { throw failure }
@@ -203,7 +217,7 @@ public final class Renderer {
     /// The same, and builds what is missing. Other threads may draw meanwhile.
     @discardableResult
     public func prepare(_ scene: Scene, options: Options = Options()) throws -> Ready {
-        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing, fixesPasses: options.fixesPasses, adaptiveSampling: options.adaptiveSampling, regroupsRays: options.regroupsRays, refillsLanes: options.refillsLanes, sharesEyes: options.sharesEyes)
+        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing, fixesPasses: options.fixesPasses, adaptiveSampling: options.adaptiveSampling, regroupsRays: options.regroupsRays, refillsLanes: options.refillsLanes, sharesEyes: options.sharesEyes, takesLongSteps: options.takesLongSteps, overlaps: options.overlaps, queuesHits: options.queuesHits, sharesQueue: options.sharesQueue)
         return Ready(scene: scene, options: options, compiled: compiled, program: try program(compiled), look: try lookPipeline(scene, options))
     }
 
@@ -230,7 +244,7 @@ public final class Renderer {
         for (index, passes) in key.fixedPasses { var passes = Int32(passes); constants.setConstantValue(&passes, type: .int, index: index) }
         func pipeline(_ name: String) throws -> MTLComputePipelineState { try device.makeComputePipelineState(function: library.makeFunction(name: name, constantValues: constants)) }
         let made: Program
-        do { made = Program(blocks: try pipeline("blocks"), lightBlocks: try pipeline("lightBlocks"), geometry: try pipeline("geometry"), nearby: compiled.marchesNearby ? try pipeline("nearby") : nil, orbits: compiled.gathers ? try pipeline("orbits") : nil, bake: compiled.gathers ? try pipeline("bake") : nil, emptied: compiled.adaptiveSampling ? try pipeline("emptied") : nil, interpolate: compiled.adaptiveSampling ? try pipeline("interpolate") : nil, noneWait: compiled.regroupsRays ? try pipeline("noneWait") : nil, resumed: compiled.regroupsRays ? try pipeline("resumed") : nil, trace: compiled.refillsLanes ? try pipeline("trace") : nil, finish: compiled.refillsLanes ? try pipeline("finish") : nil, chunks: compiled.refillsLanes ? try pipeline("chunks") : nil, borrow: compiled.sharesEyes ? try pipeline("borrow") : nil, blanked: compiled.sharesEyes ? try pipeline("blanked") : nil)
+        do { made = Program(blocks: try pipeline("blocks"), lightBlocks: try pipeline("lightBlocks"), geometry: try pipeline("geometry"), nearby: compiled.marchesNearby ? try pipeline("nearby") : nil, orbits: compiled.gathers ? try pipeline("orbits") : nil, bake: compiled.gathers ? try pipeline("bake") : nil, emptied: compiled.adaptiveSampling ? try pipeline("emptied") : nil, interpolate: compiled.adaptiveSampling ? try pipeline("interpolate") : nil, noneWait: compiled.regroupsRays ? try pipeline("noneWait") : nil, resumed: compiled.regroupsRays ? try pipeline("resumed") : nil, trace: compiled.refillsLanes ? try pipeline("trace") : nil, finish: compiled.refillsLanes ? try pipeline("finish") : nil, chunks: compiled.refillsLanes ? try pipeline("chunks") : nil, borrow: compiled.sharesEyes ? try pipeline("borrow") : nil, blanked: compiled.refillsLanes ? try pipeline("blanked") : nil)
         } catch { built.withLock { $0.programFailures[key] = error }; throw error }
         let seconds = (ContinuousClock.now - start) / .seconds(1)
         built.withLock { $0.geometryCompiles += 1; $0.lastCompileSeconds = seconds; $0.programs[key] = made }
@@ -256,7 +270,7 @@ public final class Renderer {
         let w = view.width, h = view.height
         if eyes[i].width != w || eyes[i].height != h || eyes[i].words != words {
             eyes[i] = Eye(width: w, height: h, words: words, records: device.makeBuffer(length: w * h * MemoryLayout<Record>.stride, options: .storageModeShared), picture: device.makeBuffer(length: w * h * 4, options: .storageModeShared),
-                          blocks: Self.blockSizes.map { device.makeBuffer(length: ((w + Int($0) - 1) / Int($0)) * ((h + Int($0) - 1) / Int($0)) * 4 * words, options: .storageModePrivate)! }, orbits: device.makeBuffer(length: w * h * 16, options: .storageModeShared))
+                          blocks: Self.blockSizes.map { device.makeBuffer(length: ((w + Int($0) - 1) / Int($0)) * ((h + Int($0) - 1) / Int($0)) * 4 * words, options: .storageModePrivate)! }, orbits: device.makeBuffer(length: w * h * 16, options: .storageModeShared), chunked: device.makeBuffer(length: 16, options: .storageModePrivate), line: device.makeBuffer(length: 16, options: .storageModePrivate))
         }
         if eyes[i].columns != view.columns || eyes[i].rows != view.rows {   // a new buffer: the GPU may still read the last one
             let edges = view.columns + view.rows
@@ -287,8 +301,8 @@ public final class Renderer {
         try encode(prepare(scene, options: options), views: views, to: command)
     }
     public func encode(_ ready: Ready, views: [EyeView], to command: MTLCommandBuffer) {
-        encode(ready, views: views) { _, body in
-            let encoder = command.makeComputeCommandEncoder()!; body(encoder); encoder.endEncoding()
+        encode(ready, views: views) { part, body in
+            let encoder = ready.compiled.overlaps && part == \.geometry ? command.makeComputeCommandEncoder(dispatchType: .concurrent)! : command.makeComputeCommandEncoder()!; body(encoder); encoder.endEncoding()
         }
     }
 
@@ -298,8 +312,9 @@ public final class Renderer {
         var scene = ready.scene; let surface = Self.surface(scene), options = ready.options, compiled = ready.compiled, program = ready.program
         if let sun = surface?.sun, let place = scene.nodes.first?.placement { scene.light = simd_normalize(place.rotation.act(sun)) }
         for (i, view) in views.enumerated() { fit(i, to: view, words: compiled.blockWords) }
-        if compiled.sharesEyes, eyes.count > 1, eyes[1].traceList == nil { let n = (eyes[1].width * eyes[1].height + 4) * 4; eyes[1].traceList = device.makeBuffer(length: n, options: .storageModePrivate); eyes[1].shadeList = device.makeBuffer(length: n, options: .storageModePrivate) }
-        if options.adaptiveSampling || compiled.sharesEyes { for i in views.indices where eyes[i].list == nil { eyes[i].list = device.makeBuffer(length: (eyes[i].width * eyes[i].height + 4) * 4, options: .storageModePrivate); eyes[i].key = nil } }
+        if compiled.queuesHits { for i in views.indices where eyes[i].traceList == nil { eyes[i].traceList = device.makeBuffer(length: (eyes[i].width * eyes[i].height + 4) * 4, options: .storageModePrivate) } }
+        if compiled.sharesEyes, eyes.count > 1, eyes[1].shadeList == nil { let n = (eyes[1].width * eyes[1].height + 4) * 4; eyes[1].traceList = device.makeBuffer(length: n, options: .storageModePrivate); eyes[1].shadeList = device.makeBuffer(length: n, options: .storageModePrivate) }
+        if options.adaptiveSampling || compiled.refillsLanes { for i in views.indices where eyes[i].list == nil { eyes[i].list = device.makeBuffer(length: (eyes[i].width * eyes[i].height + 4) * 4, options: .storageModePrivate); eyes[i].key = nil } }
         if compiled.countsPassing { for i in views.indices where eyes[i].passed == nil { eyes[i].passed = device.makeBuffer(length: eyes[i].width * eyes[i].height * 4, options: .storageModePrivate); eyes[i].key = nil } }
         let arena = SceneCompiler.pack(scene)
         precondition(arena.count == compiled.wordCount, "program and arena layout must match")
@@ -416,6 +431,52 @@ public final class Renderer {
                 dispatch(encoder, eyes[i], pixels)
             }
         } }
+        // The same passes for every eye at once, one stage after another. Within a stage nothing waits.
+        if compiled.overlaps, let tracer = program.trace, let shadeHits = program.finish, let chunks = program.chunks, let blanked = program.blanked, !drawn.isEmpty {
+            pass(\.geometry) { e in
+                func wait() { e.memoryBarrier(scope: [.buffers, .textures]) }
+                var stage = 0
+                func each(_ body: (Int) -> Void) { stage += 1; if stage > Self.stages { return }; for i in drawn { body(i) }; wait() }
+                func eye(_ i: Int) { e.setBytes(&frames[i], length: MemoryLayout<Frame>.stride, index: 0); bind(arena, to: e); e.setBuffer(eyes[i].edges, offset: 0, index: 6); e.setBuffer(lightBuffers.last!, offset: 0, index: 5) }
+                func blank(_ list: MTLBuffer?) { e.setComputePipelineState(blanked); e.setBuffer(list, offset: 0, index: 0); dispatch(e, 1, 1) }
+                let shares = options.sharesRays, parent = shares ? Self.blockSizes.last! : 0, first: Pixels = isAdaptive ? .quarter : .all, narrow = MTLSize(width: tracer.threadExecutionWidth, height: 1, depth: 1)
+                // Traces some pixels of every eye and colours them. The list they are on, if any, is ready.
+                func rays(_ pixels: Pixels) {
+                    if pixels == .listed { for i in drawn { e.setComputePipelineState(chunks); e.setBuffer(eyes[i].list, offset: 0, index: 0); e.setBuffer(eyes[i].chunked, offset: 0, index: 1); dispatch(e, 1, 1) } }
+                    if compiled.sharesQueue { for i in drawn { blank(eyes[i].line) } }
+                    if compiled.queuesHits { for i in drawn { blank(eyes[i].traceList) } }
+                    if pixels == .listed || compiled.queuesHits || compiled.sharesQueue { wait() }
+                    var pass = SIMD2<UInt32>(1, parent), every = SIMD2<UInt32>(pixels == .quarter ? 2 : 1, UInt32(Self.chunk / 16)), listed: UInt32 = pixels == .listed ? 1 : 0; let span = 16 * Int(every.x), tall = span * Self.chunk / 256
+                    each { i in eye(i); e.setComputePipelineState(tracer); e.setBytes(&pass, length: 8, index: 2); e.setBytes(&every, length: 8, index: 12); e.setBytes(&listed, length: 4, index: 11); e.setBuffer(eyes[i].list, offset: 0, index: 10)
+                        e.setBuffer(eyes[i].blocks.last!, offset: 0, index: 3); e.setBuffer(eyes[i].records, offset: 0, index: 4); if let passed = eyes[i].passed { e.setBuffer(passed, offset: 0, index: 7) }
+                        if compiled.queuesHits { e.setBuffer(eyes[i].traceList, offset: 0, index: 8); e.setBuffer(eyes[i].traceList, offset: 0, index: 9) }
+                        if compiled.sharesQueue { e.setBuffer(eyes[i].line, offset: 0, index: 13); e.dispatchThreadgroups(MTLSize(width: Self.workers, height: 1, depth: 1), threadsPerThreadgroup: narrow) }
+                        else if pixels == .listed { e.dispatchThreadgroups(indirectBuffer: eyes[i].chunked, indirectBufferOffset: 0, threadsPerThreadgroup: narrow) }
+                        else { e.dispatchThreadgroups(MTLSize(width: (eyes[i].width + span - 1) / span, height: (eyes[i].height + tall - 1) / tall, depth: 1), threadsPerThreadgroup: narrow) } }
+                    func onHits(_ i: Int) { var eye = eyes[i]; if compiled.queuesHits { eye.list = eye.traceList }; dispatch(e, eye, compiled.queuesHits ? .listed : pixels) }
+                    each { i in eye(i); e.setComputePipelineState(shadeHits); e.setBuffer(eyes[i].records, offset: 0, index: 4); onHits(i) }
+                    if let orbits = program.orbits { each { i in eye(i); e.setComputePipelineState(orbits); e.setTexture(grid, index: 0); bind(scene.nodes.map { UInt32($0.levels > 0 ? $0.levels + 1 : 0) } + [0], at: 8, to: e)
+                        e.setBuffer(eyes[i].records, offset: 0, index: 4); e.setBuffer(eyes[i].orbits, offset: 0, index: 7); onHits(i) } }
+                    each { i in eye(i); e.setComputePipelineState(ready.look); e.setBytes(&look, length: MemoryLayout<Look>.stride, index: 1); bind(colors, at: 2, to: e); bind(palette, at: 5, to: e); if surface != nil || !scene.atmospheres.isEmpty { bind(air, at: 8, to: e) }
+                        e.setBuffer(eyes[i].records, offset: 0, index: 3); e.setBuffer(eyes[i].picture, offset: 0, index: 4); e.setBuffer(eyes[i].orbits, offset: 0, index: 7); if scene.readsPassing { e.setBuffer(eyes[i].passed, offset: 0, index: 9) }
+                        dispatch(e, eyes[i], pixels) }
+                }
+                if let bake = program.bake, let gridWanted, gridWanted != gridKey { let n = Self.gridCells
+                    eye(drawn[0]); e.setTexture(grid, index: 0); e.setComputePipelineState(bake); e.dispatchThreads(MTLSize(width: n, height: n, depth: n), threadsPerThreadgroup: MTLSize(width: 4, height: 4, depth: 4)) }
+                if isAdaptive { for i in drawn { blank(eyes[i].list) } }
+                if shares { for (k, block) in Self.blockSizes.enumerated() { var pass = SIMD2<UInt32>(block, k == 0 ? 0 : Self.blockSizes[k - 1])
+                    each { i in eye(i); e.setComputePipelineState(program.blocks); e.setBytes(&pass, length: 8, index: 2); e.setBuffer(eyes[i].blocks[max(k - 1, 0)], offset: 0, index: 3); e.setBuffer(eyes[i].blocks[k], offset: 0, index: 4)
+                        dispatch(e, (eyes[i].width + Int(block) - 1) / Int(block), (eyes[i].height + Int(block) - 1) / Int(block)) } } } else { wait() }
+                rays(first)
+                if let interpolate = program.interpolate {
+                    each { i in eye(i); e.setComputePipelineState(interpolate); e.setBuffer(eyes[i].records, offset: 0, index: 3); e.setBuffer(eyes[i].picture, offset: 0, index: 4); e.setBuffer(eyes[i].orbits, offset: 0, index: 7)
+                        e.setBuffer(eyes[i].list, offset: 0, index: 10); e.setBuffer(eyes[i].list, offset: 0, index: 11); dispatch(e, (eyes[i].width + 1) / 2, (eyes[i].height + 1) / 2) }
+                    rays(.listed)
+                }
+            }
+            for i in drawn { eyes[i].key = keys[i] }; self.frames += drawn.count; if program.bake != nil, let gridWanted { gridKey = gridWanted }
+            return
+        }
         func finish(_ drawn: [Int], _ painted: [Int]) {
         if !drawn.isEmpty { pass(\.geometry) { encoder in
             bind(arena, to: encoder); encoder.setBuffer(lightBuffers.last!, offset: 0, index: 5)
