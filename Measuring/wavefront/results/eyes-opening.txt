@@ -1,0 +1,35 @@
+Dancing Math | opening | off | 97.7 ms (96.9 to 104.9) 1.00
+Dancing Math | opening | glow | 57.0 ms (57.0 to 57.8) 0.58
+Dancing Math | opening | glow+refill | 57.0 ms (56.5 to 57.1) 0.58
+Dancing Math | opening | glow+eyes | 53.1 ms (52.5 to 54.8) 0.54
+Dancing Math | opening | adaptive+glow | 34.7 ms (34.6 to 35.8) 0.35
+Dancing Math | opening | adaptive+glow+refill | 33.3 ms (33.1 to 36.0) 0.34
+Dancing Math | opening | adaptive+glow+eyes | 48.5 ms (48.0 to 54.0) 0.50
+Start | opening | off | 69.4 ms (68.8 to 69.5) 1.00
+Start | opening | glow | 68.6 ms (68.5 to 68.9) 0.99
+Start | opening | glow+refill | 63.0 ms (62.7 to 63.2) 0.91
+Start | opening | glow+eyes | 64.8 ms (64.5 to 66.2) 0.93
+Start | opening | adaptive+glow | 70.9 ms (69.8 to 73.0) 1.02
+Start | opening | adaptive+glow+refill | 58.3 ms (57.7 to 58.5) 0.84
+Start | opening | adaptive+glow+eyes | 63.2 ms (62.5 to 63.2) 0.91
+Tuned | opening | off | 221.8 ms (221.6 to 222.0) 1.00
+Tuned | opening | glow | 171.9 ms (171.9 to 172.1) 0.78
+Tuned | opening | glow+refill | 170.1 ms (170.1 to 170.5) 0.77
+Tuned | opening | glow+eyes | 169.3 ms (169.1 to 169.7) 0.76
+Tuned | opening | adaptive+glow | 91.0 ms (90.7 to 91.5) 0.41
+Tuned | opening | adaptive+glow+refill | 81.1 ms (80.7 to 81.3) 0.37
+Tuned | opening | adaptive+glow+eyes | 95.3 ms (95.1 to 95.9) 0.43
+Tunnel | opening | off | 186.8 ms (186.3 to 187.1) 1.00
+Tunnel | opening | glow | 120.8 ms (120.3 to 120.8) 0.65
+Tunnel | opening | glow+refill | 118.1 ms (116.8 to 118.2) 0.63
+Tunnel | opening | glow+eyes | 112.5 ms (112.5 to 113.4) 0.60
+Tunnel | opening | adaptive+glow | 67.9 ms (67.7 to 69.1) 0.36
+Tunnel | opening | adaptive+glow+refill | 60.0 ms (59.4 to 60.5) 0.32
+Tunnel | opening | adaptive+glow+eyes | 73.3 ms (72.7 to 73.9) 0.39
+Reap x2 | opening | off | 83.3 ms (83.3 to 83.3) 1.00
+Reap x2 | opening | glow | 56.5 ms (56.4 to 57.0) 0.68
+Reap x2 | opening | glow+refill | 51.8 ms (51.2 to 51.9) 0.62
+Reap x2 | opening | glow+eyes | 53.4 ms (53.4 to 53.4) 0.64
+Reap x2 | opening | adaptive+glow | 47.8 ms (47.7 to 47.8) 0.57
+Reap x2 | opening | adaptive+glow+refill | 40.9 ms (40.9 to 41.1) 0.49
+Reap x2 | opening | adaptive+glow+eyes | 51.8 ms (51.6 to 52.7) 0.62

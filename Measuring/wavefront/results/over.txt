@@ -1,0 +1,28 @@
+Dancing Math | opening | adaptive | 42.3 ms (42.3 to 42.4) 1.00
+Dancing Math | opening | adaptive+refill | 42.4 ms (42.3 to 42.5) 1.00
+Dancing Math | opening | adaptive+over | 41.4 ms (41.3 to 41.4) 0.98
+Dancing Math | opening | adaptive+hits | 42.7 ms (42.7 to 42.7) 1.01
+Dancing Math | opening | off | 94.9 ms (94.9 to 95.0) 2.24
+Dancing Math | opening | over | 98.4 ms (98.4 to 98.5) 2.32
+Dancing Math | opening | hits | 101.9 ms (101.8 to 102.1) 2.41
+Start | opening | adaptive | 68.5 ms (68.5 to 68.6) 1.00
+Start | opening | adaptive+refill | 55.7 ms (55.7 to 55.8) 0.81
+Start | opening | adaptive+over | 55.0 ms (54.9 to 55.0) 0.80
+Start | opening | adaptive+hits | 56.7 ms (56.6 to 56.7) 0.83
+Start | opening | off | 67.7 ms (67.7 to 67.8) 0.99
+Start | opening | over | 61.4 ms (61.4 to 61.4) 0.90
+Start | opening | hits | 63.0 ms (62.9 to 63.0) 0.92
+Tuned | opening | adaptive | 93.2 ms (93.1 to 93.3) 1.00
+Tuned | opening | adaptive+refill | 85.2 ms (85.0 to 85.7) 0.91
+Tuned | opening | adaptive+over | 83.5 ms (83.4 to 83.7) 0.90
+Tuned | opening | adaptive+hits | 84.7 ms (84.5 to 84.9) 0.91
+Tuned | opening | off | 221.1 ms (221.0 to 221.1) 2.37
+Tuned | opening | over | 222.6 ms (222.2 to 222.7) 2.39
+Tuned | opening | hits | 224.0 ms (223.8 to 224.2) 2.40
+Reap x2 | opening | adaptive | 59.8 ms (59.7 to 59.8) 1.00
+Reap x2 | opening | adaptive+refill | 54.6 ms (54.6 to 54.6) 0.91
+Reap x2 | opening | adaptive+over | 53.9 ms (53.8 to 53.9) 0.90
+Reap x2 | opening | adaptive+hits | 55.8 ms (55.7 to 55.8) 0.93
+Reap x2 | opening | off | 82.9 ms (82.8 to 83.0) 1.39
+Reap x2 | opening | over | 82.8 ms (82.6 to 82.8) 1.38
+Reap x2 | opening | hits | 86.1 ms (86.0 to 86.2) 1.44

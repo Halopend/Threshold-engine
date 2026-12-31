@@ -1536,7 +1536,7 @@ enum ShaderLibrary {
                     const uint2 to = id + 2 * uint2(k != 1, k != 0);
                     if (hits) {
                         const Aim look = aim(to, 1, f, edges); int who; float tear = 1e9f; const float touching = f.hitSize * look.pixel * m.t * f.step, e = marchRest(SEEN(f.eye.xyz + m.t * look.rd), f, a, who, tear);
-                        settled[k] = who == int(r[0].owner) && e > 0.35f * touching && e < 1.5f * touching;
+                        settled[k] = who == int(r[0].owner) && e > -0.25f * touching && e < 1.5f * touching;
                     } else settled[k] = clear[WORDS * (to.y / 2 * ((w + 1) / 2) + to.x / 2)] >= f.far;
                     if (!settled[k]) continue;
                     #if EYES

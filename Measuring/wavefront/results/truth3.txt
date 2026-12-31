@@ -1,0 +1,6 @@
+Dancing Math | saved | adaptive+coarse | error against 16 rays 24.01 levels, change of error from frame to frame 33.94
+Tuned | saved | adaptive+coarse | error against 16 rays 7.43 levels, change of error from frame to frame 10.51
+Dancing Math | saved | adaptive+coarse+long | error against 16 rays 25.54 levels, change of error from frame to frame 36.08
+Tuned | saved | adaptive+coarse+long | error against 16 rays 7.62 levels, change of error from frame to frame 10.76
+Dancing Math | saved | adaptive+coarse+long+n3 | error against 16 rays 24.18 levels, change of error from frame to frame 34.17
+Tuned | saved | adaptive+coarse+long+n3 | error against 16 rays 7.46 levels, change of error from frame to frame 10.56

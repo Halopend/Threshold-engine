@@ -1216,8 +1216,8 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
         #expect(apart.count > 1000 && mean < 0.1, "\(mean) of \(apart.count)")
     }
 
-    @Test("Adaptive sampling is off by default, leaves no pixel undrawn at any size, and is close to every pixel drawn", arguments: [(320, 180), (321, 181), (1, 1), (2, 3)])
-    func adaptiveSampling(size: (Int, Int)) throws {
+    @Test("Adaptive sampling is off by default, leaves no pixel undrawn at any size, and is close to every pixel drawn", arguments: [(320, 180), (321, 181), (1, 1), (2, 3)], [false, true])
+    func adaptiveSampling(size: (Int, Int), oneLine: Bool) throws {
         var scene = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 1)), transforms: [Transform(.mengerFold, amount: 0.5)])], clearing: Clearing(radius: 0.5)), options = Renderer.Options()
         #expect(!options.adaptiveSampling && Renderer.sources(for: scene).allSatisfy { !$0.contains("#define ADAPTIVE") })
         var right = camera; right.eye.x += 0.06; let views = [camera, right].map { EyeView($0, width: size.0, height: size.1) }, n = size.0 * size.1
@@ -1225,7 +1225,8 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
             (Array(UnsafeRawBufferPointer(start: renderer.picture(eye: i).contents(), count: 4 * n)), Array(UnsafeBufferPointer(start: renderer.records(eye: i).contents().bindMemory(to: Record.self, capacity: n), count: n))) } }
         func wipe() { for i in views.indices { memset(renderer.picture(eye: i).contents(), 0, 4 * n); memset(renderer.records(eye: i).contents(), 0, 16 * n) } }
         try renderer.render(scene, views: views, options: options); let all = eyes(), before = renderer.frames
-        options.adaptiveSampling = true; wipe(); try renderer.render(scene, views: views, options: options); let sampled = eyes(); #expect(renderer.frames == before + 2)
+        // One line of rays for every group of lanes, and every fourth pixel first, end at the same picture.
+        options.adaptiveSampling = true; options.startsCoarse = oneLine; wipe(); try renderer.render(scene, views: views, options: options); let sampled = eyes(); #expect(renderer.frames == before + 2)
         for (a, b) in zip(all, sampled) {
             #expect(b.0.enumerated().allSatisfy { $0.offset % 4 != 3 || $0.element == 255 }, "a pixel nobody drew")
             #expect(zip(a.0, b.0).count { abs(Int($0) - Int($1)) > 16 } <= 4 * n / 100)

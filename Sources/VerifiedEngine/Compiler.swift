@@ -209,7 +209,7 @@ public enum SceneCompiler {
         #define EYES \(sharesEyes ? 1 : 0)
         \(sharesEyes ? ShaderLibrary.borrowing : "")
         \(scene.palette == nil ? "" : ShaderLibrary.orbits(orbits, alongside))
-        """ + (adaptiveSampling ? "\n" + ShaderLibrary.interpolation + (startsCoarse && bent.isEmpty && hasMarched ? ShaderLibrary.settling : "") : "")
+        """ + (adaptiveSampling ? "\n" + ShaderLibrary.interpolation + (startsCoarse && bent.isEmpty && hasMarched ? "\n" + ShaderLibrary.settling : "") : "")
         return CompiledScene(geometrySource: source, fixedPasses: fixedPasses, layout: layout, wordCount: count, hasMarchedNodes: hasMarched, marchesNearby: scene.clearing != nil && !bent.isEmpty, gathers: scene.palette != nil, countsPassing: scene.readsPassing, blockWords: shares == 3 ? 3 : shares > 0 ? 2 : 1, adaptiveSampling: adaptiveSampling, regroupsRays: regroupsRays, refillsLanes: refillsLanes && bent.isEmpty && hasMarched, sharesEyes: sharesEyes && bent.isEmpty && hasMarched, overlaps: (overlaps || queuesHits || sharesQueue) && bent.isEmpty && hasMarched, queuesHits: queuesHits && bent.isEmpty && hasMarched, sharesQueue: sharesQueue && bent.isEmpty && hasMarched, startsCoarse: startsCoarse && bent.isEmpty && hasMarched)
     }
 

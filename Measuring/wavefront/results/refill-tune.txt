@@ -1,0 +1,22 @@
+Dancing Math | opening | off | 94.9 ms (94.9 to 95.0) 1.00
+Dancing Math | opening | refill+c128 | 99.5 ms (99.5 to 99.7) 1.05
+Dancing Math | opening | refill+c256 | 100.2 ms (100.1 to 100.3) 1.06
+Dancing Math | opening | refill+c512 | 101.6 ms (101.1 to 101.7) 1.07
+Dancing Math | opening | refill+t8 | 99.1 ms (99.0 to 99.3) 1.04
+Dancing Math | opening | refill+c128+t8 | 98.6 ms (98.5 to 98.7) 1.04
+Dancing Math | opening | adaptive | 44.0 ms (43.8 to 44.3) 0.46
+Dancing Math | opening | adaptive+refill+c64 | 44.5 ms (44.4 to 44.6) 0.47
+Dancing Math | opening | adaptive+refill+c128 | 44.0 ms (43.9 to 44.3) 0.46
+Dancing Math | opening | adaptive+refill+c256 | 44.9 ms (44.5 to 44.9) 0.47
+Dancing Math | opening | adaptive+refill+c128+t8 | 43.9 ms (43.8 to 44.1) 0.46
+Tuned | opening | off | 221.7 ms (221.0 to 223.9) 1.00
+Tuned | opening | refill+c128 | 226.8 ms (226.5 to 229.8) 1.02
+Tuned | opening | refill+c256 | 227.8 ms (227.2 to 230.0) 1.03
+Tuned | opening | refill+c512 | 230.9 ms (229.7 to 232.4) 1.04
+Tuned | opening | refill+t8 | 223.9 ms (222.9 to 226.9) 1.01
+Tuned | opening | refill+c128+t8 | 223.4 ms (223.1 to 223.7) 1.01
+Tuned | opening | adaptive | 95.1 ms (93.3 to 96.3) 0.43
+Tuned | opening | adaptive+refill+c64 | 91.8 ms (90.3 to 93.5) 0.41
+Tuned | opening | adaptive+refill+c128 | 88.3 ms (86.5 to 89.3) 0.40
+Tuned | opening | adaptive+refill+c256 | 88.6 ms (87.2 to 89.5) 0.40
+Tuned | opening | adaptive+refill+c128+t8 | 87.5 ms (86.7 to 88.5) 0.39

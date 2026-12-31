@@ -1,0 +1,30 @@
+Dancing Math | opening | long against off | eye 0: over 2 levels 37.597%, over 24 8.003%, PSNR 26.5; eye 1: over 2 levels 32.301%, over 24 7.143%, PSNR 26.6;
+Dancing Math | opening | long+m2 against off | eye 0: over 2 levels 37.580%, over 24 5.751%, PSNR 27.3; eye 1: over 2 levels 32.278%, over 24 5.028%, PSNR 27.4;
+Dancing Math | opening | adaptive against off | eye 0: over 2 levels 0.168%, over 24 0.035%, PSNR 38.5; eye 1: over 2 levels 0.137%, over 24 0.034%, PSNR 38.7;
+Dancing Math | opening | adaptive+long against off | eye 0: over 2 levels 37.651%, over 24 8.040%, PSNR 26.3; eye 1: over 2 levels 32.318%, over 24 7.172%, PSNR 26.4;
+Start | opening | long against off | eye 0: over 2 levels 4.958%, over 24 1.143%, PSNR 28.8; eye 1: over 2 levels 4.935%, over 24 1.138%, PSNR 28.9;
+Start | opening | long+m2 against off | eye 0: over 2 levels 4.962%, over 24 1.143%, PSNR 28.8; eye 1: over 2 levels 4.941%, over 24 1.140%, PSNR 28.9;
+Start | opening | adaptive against off | eye 0: over 2 levels 2.296%, over 24 0.157%, PSNR 37.0; eye 1: over 2 levels 2.315%, over 24 0.161%, PSNR 37.0;
+Start | opening | adaptive+long against off | eye 0: over 2 levels 7.080%, over 24 1.275%, PSNR 28.3; eye 1: over 2 levels 7.076%, over 24 1.274%, PSNR 28.3;
+Tuned | opening | long against off | eye 0: over 2 levels 0.605%, over 24 0.142%, PSNR 34.0; eye 1: over 2 levels 0.621%, over 24 0.143%, PSNR 34.2;
+Tuned | opening | long+m2 against off | eye 0: over 2 levels 0.540%, over 24 0.136%, PSNR 34.0; eye 1: over 2 levels 0.565%, over 24 0.138%, PSNR 34.1;
+Tuned | opening | adaptive against off | eye 0: over 2 levels 0.040%, over 24 0.013%, PSNR 45.1; eye 1: over 2 levels 0.041%, over 24 0.012%, PSNR 44.9;
+Tuned | opening | adaptive+long against off | eye 0: over 2 levels 0.636%, over 24 0.151%, PSNR 33.7; eye 1: over 2 levels 0.653%, over 24 0.151%, PSNR 34.0;
+Dancing Math | opening | off | 94.9 ms (94.9 to 95.0) 1.00
+Dancing Math | opening | refill | 98.7 ms (98.6 to 98.8) 1.04
+Dancing Math | opening | long | 90.5 ms (90.4 to 90.6) 0.95
+Dancing Math | opening | long+m2 | 86.7 ms (86.7 to 86.8) 0.91
+Dancing Math | opening | adaptive+refill | 42.4 ms (42.3 to 42.5) 0.45
+Dancing Math | opening | adaptive+long | 39.2 ms (39.2 to 39.3) 0.41
+Start | opening | off | 67.7 ms (67.7 to 67.8) 1.00
+Start | opening | refill | 62.1 ms (62.0 to 62.1) 0.92
+Start | opening | long | 61.3 ms (61.2 to 61.4) 0.90
+Start | opening | long+m2 | 60.2 ms (60.1 to 60.2) 0.89
+Start | opening | adaptive+refill | 55.9 ms (55.7 to 56.0) 0.83
+Start | opening | adaptive+long | 57.5 ms (56.7 to 57.6) 0.85
+Tuned | opening | off | 221.0 ms (220.9 to 221.1) 1.00
+Tuned | opening | refill | 223.2 ms (223.0 to 223.3) 1.01
+Tuned | opening | long | 176.5 ms (176.2 to 176.5) 0.80
+Tuned | opening | long+m2 | 173.7 ms (173.7 to 173.9) 0.79
+Tuned | opening | adaptive+refill | 85.4 ms (85.0 to 85.9) 0.39
+Tuned | opening | adaptive+long | 66.6 ms (66.5 to 66.7) 0.30

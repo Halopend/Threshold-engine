@@ -1,0 +1,12 @@
+Dancing Math | opening | adaptive | 43.7 ms (43.7 to 43.7) 1.00
+Dancing Math | opening | adaptive+line | 43.8 ms (43.8 to 44.0) 1.00
+Dancing Math | opening | adaptive+line+long+m2 | 39.8 ms (39.8 to 39.9) 0.91
+Dancing Math | opening | adaptive+line+long+m3 | 40.6 ms (40.6 to 40.7) 0.93
+Tuned | opening | adaptive | 93.3 ms (93.1 to 93.4) 1.00
+Tuned | opening | adaptive+line | 80.3 ms (80.1 to 80.4) 0.86
+Tuned | opening | adaptive+line+long+m2 | 63.9 ms (63.5 to 64.0) 0.68
+Tuned | opening | adaptive+line+long+m3 | 64.5 ms (64.5 to 64.6) 0.69
+Start | opening | adaptive | 71.4 ms (70.6 to 71.4) 1.00
+Start | opening | adaptive+line | 49.5 ms (48.7 to 50.8) 0.69
+Start | opening | adaptive+line+long+m2 | 50.0 ms (49.7 to 50.1) 0.70
+Start | opening | adaptive+line+long+m3 | 50.3 ms (49.9 to 50.4) 0.71

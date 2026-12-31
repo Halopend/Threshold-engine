@@ -1,0 +1,16 @@
+Dancing Math | opening | adaptive+coarse | 29.6 ms (29.6 to 31.3) 1.00
+Dancing Math | opening | adaptive+coarse+costly | 30.1 ms (30.0 to 31.6) 1.02
+Dancing Math | saved | adaptive+coarse | 74.0 ms (73.9 to 74.4) 1.00
+Dancing Math | saved | adaptive+coarse+costly | 74.9 ms (74.8 to 75.3) 1.01
+Start | opening | adaptive+coarse | 48.5 ms (48.4 to 48.9) 1.00
+Start | opening | adaptive+coarse+costly | 50.2 ms (50.2 to 50.2) 1.04
+Start | saved | adaptive+coarse | 76.5 ms (76.4 to 76.6) 1.00
+Start | saved | adaptive+coarse+costly | 79.3 ms (79.2 to 79.7) 1.04
+Tuned | opening | adaptive+coarse | 51.5 ms (49.8 to 51.7) 1.00
+Tuned | opening | adaptive+coarse+costly | 52.4 ms (52.3 to 52.7) 1.02
+Tuned | saved | adaptive+coarse | 42.8 ms (42.8 to 42.9) 1.00
+Tuned | saved | adaptive+coarse+costly | 43.6 ms (43.5 to 43.8) 1.02
+Reap x2 | opening | adaptive+coarse | 48.5 ms (47.3 to 48.7) 1.00
+Reap x2 | opening | adaptive+coarse+costly | 49.3 ms (48.0 to 49.4) 1.02
+Reap x2 | saved | adaptive+coarse | 50.4 ms (50.4 to 50.5) 1.00
+Reap x2 | saved | adaptive+coarse+costly | 51.2 ms (51.1 to 51.2) 1.01

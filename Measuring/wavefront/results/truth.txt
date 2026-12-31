@@ -1,0 +1,15 @@
+Dancing Math | saved | off | error against 16 rays 23.89 levels, change of error from frame to frame 33.76
+Dancing Math | saved | adaptive | error against 16 rays 24.02 levels, change of error from frame to frame 33.94
+Dancing Math | saved | adaptive+coarse | error against 16 rays 24.35 levels, change of error from frame to frame 34.37
+Dancing Math | saved | adaptive+coarse+long+m2 | error against 16 rays 30.80 levels, change of error from frame to frame 43.44
+Dancing Math | saved | adaptive+coarse+glow | error against 16 rays 27.90 levels, change of error from frame to frame 39.29
+Start | saved | off | error against 16 rays 16.63 levels, change of error from frame to frame 23.53
+Start | saved | adaptive | error against 16 rays 16.68 levels, change of error from frame to frame 23.60
+Start | saved | adaptive+coarse | error against 16 rays 16.70 levels, change of error from frame to frame 23.63
+Start | saved | adaptive+coarse+long+m2 | error against 16 rays 17.11 levels, change of error from frame to frame 24.21
+Start | saved | adaptive+coarse+glow | error against 16 rays 16.70 levels, change of error from frame to frame 23.63
+Tuned | saved | off | error against 16 rays 7.50 levels, change of error from frame to frame 10.60
+Tuned | saved | adaptive | error against 16 rays 7.56 levels, change of error from frame to frame 10.69
+Tuned | saved | adaptive+coarse | error against 16 rays 7.70 levels, change of error from frame to frame 10.88
+Tuned | saved | adaptive+coarse+long+m2 | error against 16 rays 10.99 levels, change of error from frame to frame 15.29
+Tuned | saved | adaptive+coarse+glow | error against 16 rays 11.01 levels, change of error from frame to frame 15.20
