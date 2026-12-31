@@ -62,7 +62,7 @@ public final class Renderer {
         public var bakesShade = true
         /// Lets blocks of rays go on where an atmosphere counts how close rays pass: a block counts along its middle ray and
         /// hands that down. Much faster in a scene with glow. The glow is then a little different from ray to ray.
-        /// A scene that counts steps does neither, and is left as it is.
+        /// A scene that counts steps hands down both counts.
         public var sharesPassing = false
         /// How many steps an atmosphere that asks for them reads as 1.
         public var countedSteps = 100

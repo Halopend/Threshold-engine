@@ -885,9 +885,9 @@ enum ShaderLibrary {
     // A block of rays must stop before any of its rays could begin to count.
     // `SHARED`: a block counts along its own middle ray instead, and hands the count down with its depth, so it can go as far
     // as in a scene that counts nothing. The count of a ray then differs by what the gap to that middle ray is worth: a look,
-    // never a hit. `SHARED` is 2 where steps are counted: a block then stops early as well, and hands down how many steps its
-    // rays would have taken so far. Steps count in parts, so neither blocks nor the last step before a landing show.
-    // `WORDS` is how many numbers a block hands down: its depth, and then the count.
+    // never a hit. `SHARED` is 2 where only steps are counted: a block then stops early as well, and hands down how many steps its
+    // rays would have taken so far. 3 goes on and counts both. Steps count in parts, so neither blocks nor the last step before a landing show.
+    // `WORDS` is how many numbers a block hands down: its depth, and then the counts.
     #if PASSING
     constant float kNear = 0.04f, kPixels = 3.0f;
     #endif
@@ -895,26 +895,45 @@ enum ShaderLibrary {
     // How much of what is this far off still counts, as if seen through a fog that begins a little way out.
     static float seen(float t, constant Frame& f) { return min(exp(1.5f - 2.0f * t * f.nearnessFade), 1.0f); }
     #endif
-    #if PASSING && SHARED != 1
+    #if PASSING && !(SHARED & 1)
     #define NEARNESS(USUAL, GAP) max(USUAL, kNear * f.unit + (GAP))
     #else
     #define NEARNESS(USUAL, GAP) (USUAL)
     #endif
-    #if PASSING && SHARED
+    #if PASSING && SHARED == 3
+    #define WORDS 3
+    #elif PASSING && SHARED
     #define WORDS 2
     #else
     #define WORDS 1
+    #endif
+    #if PASSING && (SHARED & 1)
+    // The counts of the block that `id` lies in, mixed smoothly with those of its neighbours that are clear about as far, or blocks would show in them.
+    // `owed` is how much further this one is clear than they are together: the next step counts it too.
+    static float2 handed(device const float* in, uint2 id, uint block, constant Pass& pass, constant Frame& f, float t, thread float& owed) {
+        const int2 size = int2((f.size + pass.parent - 1) / pass.parent); const float2 at = (float2(id) + 0.5f) * float(block) / float(pass.parent) - 0.5f, w = fract(at); const int2 first = int2(floor(at));
+        float3 sum = 0; float all = 0;
+        for (int i = 0; i < 4; ++i) {
+            const int2 to = int2(i & 1, i >> 1), q = clamp(first + to, int2(0), size - 1); device const float* there = in + WORDS * (q.y * size.x + q.x); const float2 s = select(1.0f - w, w, to == 1);
+            const float share = s.x * s.y * max(1.0f - abs(there[0] - t) / (0.1f * t + 1e-6f), 0.0f); sum += share * float3(there[1], there[WORDS - 1], there[0]); all += share;
+        }
+        sum /= max(all, 1e-6f); owed = t - sum.z; return sum.xy;
+    }
     #endif
     // Shared rays: how far a whole block of pixels is clear. (Clear.of_neighbour)
     kernel void blocks(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], constant Pass& pass [[buffer(2)]],
                        device const float* in [[buffer(3)]], device float* out [[buffer(4)]], constant float* edges [[buffer(6)]], uint2 id [[thread_position_in_grid]]) {
         float t = 0;
-    #if PASSING && SHARED
+    #if PASSING && (SHARED & 1)
+        float2 passing = 0; float owed = 0;
+    #elif PASSING && SHARED
         float passing = 0;
     #endif
         if (pass.parent) {
             uint2 q = id * pass.block / pass.parent; const uint k = WORDS * (q.y * ((f.size.x + pass.parent - 1) / pass.parent) + q.x); t = in[k];
-    #if PASSING && SHARED
+    #if PASSING && (SHARED & 1)
+            passing = handed(in, id, pass.block, pass, f, t, owed);
+    #elif PASSING && SHARED
             passing = in[k + 1];
     #endif
         }
@@ -929,13 +948,15 @@ enum ShaderLibrary {
             passing += min(e - gap, f.far - t) / e;
     #else
             const float touch = max(0.0008f * t + 0.0005f * f.unit, kPixels * look.pixel / float(pass.block) * t);
-            passing += (e - gap) / e * max(kNear - e / f.unit, 0.0f) * min(e / touch, 1.0f) * seen(t, f);
+            passing += (min(e - gap, f.far - t) + clamp(owed, -e, e)) / e * min(e / touch, 1.0f) * float2(max(kNear - e / f.unit, 0.0f) * seen(t, f), 1.0f); owed = 0;
     #endif
     #endif
             t += e - gap;
         }
         const uint k = WORDS * (id.y * ((f.size.x + pass.block - 1) / pass.block) + id.x); out[k] = t;
-    #if PASSING && SHARED
+    #if PASSING && (SHARED & 1)
+        out[k + WORDS - 1] = passing.y; out[k + 1] = passing.x;
+    #elif PASSING && SHARED
         out[k + 1] = passing;
     #endif
     }
@@ -1008,6 +1029,9 @@ enum ShaderLibrary {
         PICK
     #if PASSING
         float passing = 0, before = 0, last = 0, over = 1, taken = 0, step = 0;
+    #if SHARED & 1
+        float owed = 0;
+    #endif
     #endif
         const Aim look = aim(id, 1, f, edges); const float3 eye = f.eye.xyz, rd = look.rd, light = f.light.xyz; const float pixel = look.pixel;
         int owner; SolvedHit hit = solveAll(eye, rd, a, owner);
@@ -1018,7 +1042,7 @@ enum ShaderLibrary {
     #if PASSING && SHARED == 2
                 taken = in[k + 1];
     #elif PASSING && SHARED
-                passing = before = in[k + 1];
+                const float2 counts = handed(in, id, 1, pass, f, t, owed); passing = before = counts.x; taken = counts.y;
     #endif
             }
             if (kFolds && kClears) {   // what `nearby` found
@@ -1050,6 +1074,9 @@ enum ShaderLibrary {
                     const float near = 0.0008f * t, touch = max(near + 0.0005f * f.unit, kPixels * pixel * t), counted = max(kNear - e / f.unit, 0.0f) * seen(t, f);
                     last = counted * clamp(1.5f * e / max(near, 1e-9f) - 1.0f, 0.0f, 1.0f); over = e - touching;
                     passing += counted * min(e / touch, 1.0f); before += last; step = min(e / touch, 1.0f); taken += step * min((f.far - t) / e, 1.0f);
+    #if SHARED & 1
+                    { const float more = clamp(owed / e, -1.0f, 1.0f); passing += more * counted * step; before += more * last; taken += more * step; owed = 0; }
+    #endif
     #endif
     #if STEPPED
                     // On the way to a wide hit the steps shorten, so that none passes through it. Then to the next jump, and just across.
