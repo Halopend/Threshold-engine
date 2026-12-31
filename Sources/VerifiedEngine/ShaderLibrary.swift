@@ -1019,14 +1019,19 @@ enum ShaderLibrary {
         }
         out[id.y * f.size.x + id.x] = r;
     }
-    kernel void geometry(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], constant Pass& pass [[buffer(2)]],
+    """
+
+    /// The ray pass. With `waits` a ray takes no more steps than its round allows; what is not there yet is packed with others like it, and
+    /// `resumes` goes on with those. A group of threads takes as long as its longest ray, so this keeps short and long ones apart.
+    static func geometry(_ name: String = "geometry", waits: Bool = false, resumes: Bool = false) -> String { """
+    kernel void \(name)(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], constant Pass& pass [[buffer(2)]],
                          device const float* in [[buffer(3)]], device Record* out [[buffer(4)]],
                          device const float* cleared [[buffer(5)]], constant float* edges [[buffer(6)]],
     #if PASSING
                          device half2* passed [[buffer(7)]],
     #endif
-                         PIXEL) {
-        PICK
+                         \(waits ? "ROUND, " : "")\(resumes ? "uint2 at [[thread_position_in_grid]]" : "PIXEL")) {
+        \(resumes ? "if (at.x >= atomic_load_explicit(heads + 4 * round.x + 3, memory_order_relaxed)) return; const Waiting left = from[at.x]; const uint2 id = uint2(left.id & 0xffff, left.id >> 16);" : "PICK")
     #if PASSING
         float passing = 0, before = 0, last = 0, over = 1, taken = 0, step = 0;
     #if SHARED & 1
@@ -1035,9 +1040,9 @@ enum ShaderLibrary {
     #endif
         const Aim look = aim(id, 1, f, edges); const float3 eye = f.eye.xyz, rd = look.rd, light = f.light.xyz; const float pixel = look.pixel;
         int owner; SolvedHit hit = solveAll(eye, rd, a, owner);
-        if (kFolds || kMarches) {
+    \(waits ? "        bool waits = false; float left_t = 0, left_outside = 0, left_moved = 0;\n" : "")        if (kFolds || kMarches) {
             float t = 0; bool landed = false;
-            if (pass.parent) {
+    \(resumes ? "            t = left.t;\n    #if PASSING\n            passing = left.passing; before = left.before; last = left.last; over = left.over; taken = left.taken; step = left.step;\n    #endif\n" : "")            if (\(resumes ? "false" : "pass.parent")) {
                 uint2 q = id / pass.parent; const uint k = WORDS * (q.y * ((f.size.x + pass.parent - 1) / pass.parent) + q.x); t = in[k];
     #if PASSING && SHARED == 2
                 taken = in[k + 1];
@@ -1055,12 +1060,12 @@ enum ShaderLibrary {
             if (kMarches && !landed) {
                 const float stop = min(hit.t, f.far); int who = -1; PIECE(piece)
     #if STEPPED
-                t = max(t, f.stepping.x); float before_e = 0, came = 0;
+                t = max(t, f.stepping.x); float before_e = \(resumes ? "left.outside" : "0"), came = \(resumes ? "left.moved" : "0");
     #else
                 // How far outside the hit distance the ray was one step ago, and how long that step was.
-                float outside = 0, moved = 0;
+                float outside = \(resumes ? "left.outside" : "0"), moved = \(resumes ? "left.moved" : "0");
     #endif
-                for (int i = 0; i < int(f.steps) && t < stop; ++i) {
+                for (int i = \(waits ? "int(round.y); i < min(int(round.z), int(f.steps))" : "0; i < int(f.steps)") && t < stop; ++i) {
                     float tear = 1e9f, e = marchRest(ALONG(piece, eye, rd, t), f, a, who, tear);
     #if STEPPED
                     const float cone = f.stepping.w * t, near_e = f.stepping.y + f.stepping.z * t, touching = max(near_e, cone);
@@ -1096,7 +1101,17 @@ enum ShaderLibrary {
                     outside = e - touching; moved = on < e ? 0.0f : on; t += on;   // what lies across a tear says nothing of this side
     #endif
                 }
-                if (landed) {
+    \(waits ? """
+                if (!landed && t < stop && round.z < f.steps) {
+                    waits = true; left_t = t;
+    #if STEPPED
+                    left_outside = before_e; left_moved = came;
+    #else
+                    left_outside = outside; left_moved = moved;
+    #endif
+                }
+
+    """ : "")                if (landed) {
                     hit.t = t; owner = who; const float3 at = eye + t * rd;
     #if FACES && !BEHIND_MIRRORS
                     // Not at the wall of the cleared room, which the formula knows nothing of.
@@ -1106,7 +1121,20 @@ enum ShaderLibrary {
                 }
             }
         }
-        Record r = { -1.0f, 0, kNothing, 0 };
+    \(waits ? """
+        // Those that are not there yet are packed into full groups for the next round.
+        const uint many = simd_sum(uint(waits)), mine = simd_prefix_exclusive_sum(uint(waits));
+        if (many > 0) {
+            uint start = 0; if (simd_is_first()) { start = atomic_fetch_add_explicit(heads + 4 * round.x + 7, many, memory_order_relaxed); atomic_fetch_max_explicit(heads + 4 * round.x + 4, (start + many + 63) / 64, memory_order_relaxed); }
+            start = simd_broadcast_first(start);
+    #if PASSING
+            if (waits) { next[start + mine] = { id.x | id.y << 16, left_t, left_outside, left_moved, passing, before, last, over, taken, step }; return; }
+    #else
+            if (waits) { next[start + mine] = { id.x | id.y << 16, left_t, left_outside, left_moved }; return; }
+    #endif
+        }
+
+    """ : "")        Record r = { -1.0f, 0, kNothing, 0 };
         if (owner >= 0) {
             r.t = hit.t; r.owner = uint(owner); r.normal = packNormal(hit.normal);
             r.light = max(dot(hit.normal, light), 0.0f);
@@ -1126,7 +1154,19 @@ enum ShaderLibrary {
         passed[id.y * f.size.x + id.x] = half2(half(0.25f * (owner < 0 ? passing : before)), half(min(taken / f.countedSteps, 1.0f)));
     #endif
     }
+    """ }
+    static let regrouping = """
+    // What a ray needs to go on.
+    struct Waiting { uint id; float t, outside, moved;
+    #if PASSING
+        float passing, before, last, over, taken, step;
+    #endif
+    };
+    // `round`: which one, and its first step and the one after its last. `heads`: for each round the size of its dispatch, and how many rays wait for it.
+    #define ROUND constant uint3& round [[buffer(12)]], device const Waiting* from [[buffer(13)]], device Waiting* next [[buffer(14)]], device atomic_uint* heads [[buffer(15)]]
+    kernel void noneWait(device uint4* heads [[buffer(15)]], uint i [[thread_position_in_grid]]) { heads[i] = uint4(0, 1, 1, 0); }
     """
+
 
     /// A pass of its own, only for scenes with a palette: what the surface under each pixel is coloured by. Three numbers of
     /// the formula's, or of the level of a repeat, and how open the place is.

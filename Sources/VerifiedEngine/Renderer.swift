@@ -72,6 +72,9 @@ public final class Renderer {
         /// Adaptive sampling: draws every second pixel each way, interpolates between four that agree in depth and colour, and draws the rest.
         /// Fewer rays, but what is thinner than two pixels can be missed, and a frame is only kept while its look stays too.
         public var adaptiveSampling = false
+        /// Stops rays after some steps and packs those that are not there yet into full groups of threads, which otherwise wait for
+        /// their longest ray. The same picture. Worth it where long and short rays are neighbours.
+        public var regroupsRays = false
         public init(strategy: Strategy = .solved, isExact: Bool = false, sharesRays: Bool = true, sharesShadows: Bool = true, castsShadows: Bool = true, hitSize: Float = 0.5, steps: Int = 1000, isLocked: Bool = false) {
             self.isLocked = isLocked; self.isExact = isExact
             self.hitSize = hitSize; self.steps = steps; self.castsShadows = castsShadows; self.strategy = strategy; self.sharesRays = sharesRays; self.sharesShadows = sharesShadows
@@ -86,7 +89,7 @@ public final class Renderer {
     private let queue: MTLCommandQueue, showPipeline: MTLComputePipelineState
     private let lookLibrary: MTLLibrary, writesDepth: MTLDepthStencilState
     private var shownPipelines: [[UInt]: MTLRenderPipelineState] = [:]
-    fileprivate struct Program { let blocks, lightBlocks, geometry: MTLComputePipelineState, nearby, orbits, bake, emptied, interpolate: MTLComputePipelineState? }
+    fileprivate struct Program { let blocks, lightBlocks, geometry: MTLComputePipelineState, nearby, orbits, bake, emptied, interpolate, noneWait, resumed: MTLComputePipelineState? }
     /// What was built so far. Behind a lock, so that one thread can build while another draws.
     private struct Built: @unchecked Sendable {
         var programs: [CompiledScene.Key: Program] = [:], geometryCompiles = 0, lastCompileSeconds = 0.0
@@ -138,6 +141,10 @@ public final class Renderer {
     public func records(eye: Int) -> MTLBuffer { eyes[eye].records }
     public func picture(eye: Int) -> MTLBuffer { eyes[eye].picture }
     private static let blockSizes: [UInt32] = [16, 4, 2]
+    /// Rays that wait for the next round, of one eye at a time, and how many. Then how many steps each round has; the last goes to the end.
+    private var waiting: [MTLBuffer] = []
+    private lazy var heads = device.makeBuffer(length: 16 * 64, options: .storageModePrivate)!
+    nonisolated(unsafe) public static var rounds = [8, 8, 16, 16, 16, 16, 32, 32, 32, 32, 64]
     private static let gridCells = 128
     private lazy var grid: MTLTexture = {
         let about = MTLTextureDescriptor(), n = Self.gridCells; about.textureType = .type3D; about.pixelFormat = .r16Float
@@ -151,7 +158,7 @@ public final class Renderer {
     /// The source of every program that drawing `scene` takes, for an app that compiles them beforehand.
     public static func sources(for scene: Scene, options: Options = Options()) -> [String] {
         let options = fitting(options, scene)
-        return [ShaderLibrary.look(nil, []), SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing, fixesPasses: options.fixesPasses, adaptiveSampling: options.adaptiveSampling).geometrySource,
+        return [ShaderLibrary.look(nil, []), SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing, fixesPasses: options.fixesPasses, adaptiveSampling: options.adaptiveSampling, regroupsRays: options.regroupsRays).geometrySource,
                 ShaderLibrary.look(surface(scene), scene.atmospheres, adaptiveSampling: options.adaptiveSampling)]
     }
 
@@ -175,7 +182,7 @@ public final class Renderer {
 
     /// The scene with its programs, or nil while they are not built. Never compiles. Throws when they are known not to compile.
     public func ready(_ scene: Scene, options: Options = Options()) throws -> Ready? {
-        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing, fixesPasses: options.fixesPasses, adaptiveSampling: options.adaptiveSampling), key = Self.lookKey(scene, options)
+        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing, fixesPasses: options.fixesPasses, adaptiveSampling: options.adaptiveSampling, regroupsRays: options.regroupsRays), key = Self.lookKey(scene, options)
         // A program that is built did not fail, so its source is not looked up among the failures.
         let (program, look, failure) = built.withLock { let known = $0.program(compiled.key); return (known, $0.looks[key], (known == nil ? $0.failure(compiled.key) : nil) ?? $0.failures[Self.name(key)]) }
         if let failure { throw failure }
@@ -186,7 +193,7 @@ public final class Renderer {
     /// The same, and builds what is missing. Other threads may draw meanwhile.
     @discardableResult
     public func prepare(_ scene: Scene, options: Options = Options()) throws -> Ready {
-        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing, fixesPasses: options.fixesPasses, adaptiveSampling: options.adaptiveSampling)
+        let options = Self.fitting(options, scene), compiled = SceneCompiler.compile(scene, strategy: options.strategy, isExact: options.isExact, isLocked: options.isLocked, sharesPassing: options.sharesPassing, fixesPasses: options.fixesPasses, adaptiveSampling: options.adaptiveSampling, regroupsRays: options.regroupsRays)
         return Ready(scene: scene, options: options, compiled: compiled, program: try program(compiled), look: try lookPipeline(scene, options))
     }
 
@@ -213,7 +220,7 @@ public final class Renderer {
         for (index, passes) in key.fixedPasses { var passes = Int32(passes); constants.setConstantValue(&passes, type: .int, index: index) }
         func pipeline(_ name: String) throws -> MTLComputePipelineState { try device.makeComputePipelineState(function: library.makeFunction(name: name, constantValues: constants)) }
         let made: Program
-        do { made = Program(blocks: try pipeline("blocks"), lightBlocks: try pipeline("lightBlocks"), geometry: try pipeline("geometry"), nearby: compiled.marchesNearby ? try pipeline("nearby") : nil, orbits: compiled.gathers ? try pipeline("orbits") : nil, bake: compiled.gathers ? try pipeline("bake") : nil, emptied: compiled.adaptiveSampling ? try pipeline("emptied") : nil, interpolate: compiled.adaptiveSampling ? try pipeline("interpolate") : nil)
+        do { made = Program(blocks: try pipeline("blocks"), lightBlocks: try pipeline("lightBlocks"), geometry: try pipeline("geometry"), nearby: compiled.marchesNearby ? try pipeline("nearby") : nil, orbits: compiled.gathers ? try pipeline("orbits") : nil, bake: compiled.gathers ? try pipeline("bake") : nil, emptied: compiled.adaptiveSampling ? try pipeline("emptied") : nil, interpolate: compiled.adaptiveSampling ? try pipeline("interpolate") : nil, noneWait: compiled.regroupsRays ? try pipeline("noneWait") : nil, resumed: compiled.regroupsRays ? try pipeline("resumed") : nil)
         } catch { built.withLock { $0.programFailures[key] = error }; throw error }
         let seconds = (ContinuousClock.now - start) / .seconds(1)
         built.withLock { $0.geometryCompiles += 1; $0.lastCompileSeconds = seconds; $0.programs[key] = made }
@@ -351,7 +358,17 @@ public final class Renderer {
             encoder.setBytes(&pass, length: 8, index: 2); encoder.setBuffer(eye.records, offset: 0, index: 4)
             if let nearby = program.nearby { encoder.setComputePipelineState(nearby); dispatch(encoder, eye, pixels) }
             encoder.setComputePipelineState(program.geometry); if let passed = eye.passed, compiled.countsPassing { encoder.setBuffer(passed, offset: 0, index: 7) }
-            dispatch(encoder, eye, pixels)
+            if let resumed = program.resumed, let noneWait = program.noneWait {
+                let size = eye.width * eye.height * (compiled.countsPassing ? 40 : 16); if (waiting.first?.length ?? 0) < size { waiting = (0..<2).map { _ in device.makeBuffer(length: size, options: .storageModePrivate)! } }
+                let ends = Self.rounds.reduce(into: [Int]()) { $0.append(($0.last ?? 0) + $1) } + [Int(UInt32.max >> 1)], heads = heads
+                encoder.setComputePipelineState(noneWait); encoder.setBuffer(heads, offset: 0, index: 15); encoder.dispatchThreads(MTLSize(width: ends.count + 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 1, height: 1, depth: 1))
+                for (k, end) in ends.enumerated() {
+                    var round = SIMD4<UInt32>(UInt32(k), k == 0 ? 0 : UInt32(ends[k - 1]), UInt32(end), 0)
+                    encoder.setBytes(&round, length: 16, index: 12); encoder.setBuffer(waiting[1 - k % 2], offset: 0, index: 13); encoder.setBuffer(waiting[k % 2], offset: 0, index: 14)
+                    if k == 0 { encoder.setComputePipelineState(program.geometry); dispatch(encoder, eye, pixels); encoder.setComputePipelineState(resumed) }
+                    else { encoder.dispatchThreadgroups(indirectBuffer: heads, indirectBufferOffset: 16 * k, threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1)) }
+                }
+            } else { dispatch(encoder, eye, pixels) }
             if let orbits = program.orbits {
                 // How many levels share the gradient. 0 for a shape without any.
                 bind(scene.nodes.map { UInt32($0.levels > 0 ? $0.levels + 1 : 0) } + [0], at: 8, to: encoder)

@@ -24,6 +24,8 @@ public struct CompiledScene: Sendable {
     public let blockWords: Int
     /// Whether its passes leave pixels to be interpolated.
     public let adaptiveSampling: Bool
+    /// Whether rays wait for a next round, so that groups of threads stay full.
+    public let regroupsRays: Bool
 }
 
 /// How nodes with an equation are drawn. `marched` exists to compare against.
@@ -37,7 +39,7 @@ public enum SceneCompiler {
     /// - Parameter adaptiveSampling: the passes draw only the pixels they are told to, and one more interpolates the others.
     /// - Parameter isExact: solve every repeat that can be, for exact edges. Marching is two to four times faster for repeats on
     ///   polytopes, but for cubes on the corners of cubes, and for solid repeats behind mirrors and similarities.
-    public static func compile(_ scene: Scene, strategy: Strategy = .solved, isExact: Bool = false, isLocked: Bool = false, sharesPassing: Bool = false, fixesPasses: Bool = false, adaptiveSampling: Bool = false) -> CompiledScene {
+    public static func compile(_ scene: Scene, strategy: Strategy = .solved, isExact: Bool = false, isLocked: Bool = false, sharesPassing: Bool = false, fixesPasses: Bool = false, adaptiveSampling: Bool = false, regroupsRays: Bool = false) -> CompiledScene {
         let numbers = isLocked ? "kLocked" : "a.v", shares = (scene.readsSteps ? 2 : 0) + (sharesPassing && scene.readsPassing ? 1 : 0)
         var layout: [NodeID: Range<Int>] = [:], next = 0
         var functions: [String: String] = [:], forms = "", preludes: [String] = [], solve = "", occlude = "", march = "", blocks = "", rest = "", bent = "", bentHits = "", hasMarched = false, tears = false, orbits = "", alongside = ""
@@ -194,9 +196,10 @@ public enum SceneCompiler {
         \(bentHits)}
         \(own)
         \(ShaderLibrary.geometryPasses)
+        \(regroupsRays ? [ShaderLibrary.regrouping, ShaderLibrary.geometry(waits: true), ShaderLibrary.geometry("resumed", waits: true, resumes: true)].joined(separator: "\n") : ShaderLibrary.geometry())
         \(scene.palette == nil ? "" : ShaderLibrary.orbits(orbits, alongside))
         """ + (adaptiveSampling ? "\n" + ShaderLibrary.interpolation : "")
-        return CompiledScene(geometrySource: source, fixedPasses: fixedPasses, layout: layout, wordCount: count, hasMarchedNodes: hasMarched, marchesNearby: scene.clearing != nil && !bent.isEmpty, gathers: scene.palette != nil, countsPassing: scene.readsPassing, blockWords: shares == 3 ? 3 : shares > 0 ? 2 : 1, adaptiveSampling: adaptiveSampling)
+        return CompiledScene(geometrySource: source, fixedPasses: fixedPasses, layout: layout, wordCount: count, hasMarchedNodes: hasMarched, marchesNearby: scene.clearing != nil && !bent.isEmpty, gathers: scene.palette != nil, countsPassing: scene.readsPassing, blockWords: shares == 3 ? 3 : shares > 0 ? 2 : 1, adaptiveSampling: adaptiveSampling, regroupsRays: regroupsRays)
     }
 
     /// The formula that says how rays step, where it can: it stands alone, and nothing bends space before it.
