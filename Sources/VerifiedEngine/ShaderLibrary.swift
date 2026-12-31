@@ -33,9 +33,12 @@ enum ShaderLibrary {
     struct Paint { half4 orbit; half2 shade, unused; };   // what a palette colours by
     // Which pixel a thread draws. With `ADAPTIVE` only some are drawn: first one in each 2 by 2, then those on a list, which
     // starts with the size of its own dispatch and its length.
+    #ifndef EVERY
+    #define EVERY 2
+    #endif
     #if ADAPTIVE
     #define PIXEL device const uint* list [[buffer(10)]], constant uint& listed [[buffer(11)]], uint2 at [[thread_position_in_grid]]
-    #define PICK if (listed && at.x >= list[3]) return; const uint2 id = listed ? uint2(list[4 + at.x] & 0xffff, list[4 + at.x] >> 16) : 2 * at;
+    #define PICK if (listed && at.x >= list[3]) return; const uint2 id = listed ? uint2(list[4 + at.x] & 0xffff, list[4 + at.x] >> 16) : EVERY * at;
     #else
     #define PIXEL uint2 id [[thread_position_in_grid]]
     #define PICK
@@ -1163,7 +1166,7 @@ enum ShaderLibrary {
     /// The ray pass for a SIMD group that never waits. It is given `kRays` rays, and a lane whose ray is done takes the next of them at once, so
     /// lanes idle only while the last few finish. What follows a hit is a pass of its own, over full groups of neighbours.
     static let refilling = """
-    constant uint kRays = 1024;
+    constant uint kRays = RAYS;
     kernel void chunks(device const uint* list [[buffer(0)]], device uint* groups [[buffer(1)]]) { groups[0] = (list[3] + kRays - 1) / kRays; groups[1] = 1; groups[2] = 1; }
     kernel void trace(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], constant Pass& pass [[buffer(2)]],
                       device const float* in [[buffer(3)]], device Record* out [[buffer(4)]], constant float* edges [[buffer(6)]],
@@ -1191,7 +1194,7 @@ enum ShaderLibrary {
     #if ADAPTIVE
                     if (listed) { const uint at = chunk.x * kRays + mine; on = at < list[3]; if (on) id = uint2(list[4 + at] & 0xffff, list[4 + at] >> 16); } else
     #endif
-                    { id = (32 * chunk + uint2(mine & 7, mine >> 3 & 3) + uint2(mine >> 5 & 3, mine >> 7) * uint2(8, 4)) * every.x; on = all(id < f.size); }
+                    { id = (chunk * uint2(16, every.y) + uint2(mine & 7, mine >> 3 & 3) + uint2(mine >> 5 & 1, mine >> 6 & 3) * uint2(8, 4) + uint2(0, 16 * (mine >> 8))) * every.x; on = all(id < f.size); }
                     if (on) {
                         const Aim look = aim(id, 1, f, edges); rd = look.rd; pixel = look.pixel; SolvedHit hit = solveAll(eye, rd, a, solved); solvedAt = hit.t; stop = min(hit.t, f.far); t = 0; i = 0; who = -1;
     #if BEHIND_MIRRORS
@@ -1235,16 +1238,16 @@ enum ShaderLibrary {
     // The normal and the shadow of what `trace` found.
     kernel void finish(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], device Record* out [[buffer(4)]], device const float* cleared [[buffer(5)]], constant float* edges [[buffer(6)]], PIXEL) {
         PICK Record r = out[id.y * f.size.x + id.x]; if (r.owner == kNothing) return;
-        const Aim look = aim(id, 1, f, edges); const float3 eye = f.eye.xyz, rd = look.rd, light = f.light.xyz; const float pixel = look.pixel, t = r.t; const float3 at = eye + t * rd; float3 normal;
+        const Aim look = aim(id, 1, f, edges); const float3 eye = f.eye.xyz, rd = look.rd, light = f.light.xyz; const float pixel = look.pixel, t = r.t; const float3 place = eye + t * rd; float3 normal;
         if (r.normal == 0) { int owner; normal = solveAll(eye, rd, a, owner).normal; } else {
     #if FACES && !BEHIND_MIRRORS
-            if (!kClears || f.clearing.w < 0.001f || solidEdge(at - f.viewer.xyz, f.clearing.x, f.clearing.y) > f.clearing.z + 0.15f) normal = facing(at, t, a); else
+            if (!kClears || f.clearing.w < 0.001f || solidEdge(place - f.viewer.xyz, f.clearing.x, f.clearing.y) > f.clearing.z + 0.15f) normal = facing(place, t, a); else
     #endif
-            normal = slope(at, 0.5f * pixel * t, f, a);
+            normal = slope(place, 0.5f * pixel * t, f, a);
         }
         r.normal = packNormal(normal); r.light = max(dot(normal, light), 0.0f);
         if (r.light > 0 && f.shadows) {
-            const float lift = 1.5f * pixel * t; const float3 p = at + lift * normal;
+            const float lift = 1.5f * pixel * t; const float3 p = place + lift * normal;
             if (occludedBySolved(p, light, a)) r.light = 0;
             else {
                 const float stop = shadowLength(p, f, cleared); float t = lift; int who; PIECE(way)
@@ -1252,6 +1255,101 @@ enum ShaderLibrary {
             }
         }
         out[id.y * f.size.x + id.x] = r;
+    }
+    """
+    /// The second eye sees nearly what the first one saw. For each of its pixels this looks up the first eye's surface where the ray meets it.
+    /// It is only taken where the shared rays of this eye are clear nearly up to there, so nothing can stand in front that the other eye
+    /// did not see, and where the pixels around it lie on one plane. What agrees in colour too is mixed from those pixels. The others keep the depth
+    /// and get their own normal and shade; what fails goes on the list to be traced.
+    static let borrowing = """
+    static uint2 lookUp(float2 to, constant Frame& g, constant float* edges, constant float* inverse, thread float2& part) {
+        constant float* rows = edges + g.size.x + 1; const float2 first = float2(edges[0], rows[0]), last = float2(edges[g.size.x], rows[g.size.y]), share = (to - first) / (last - first);
+        if (any(share <= 0.0f) || any(share >= 1.0f)) return uint2(0xffffffff);
+        const uint2 at = uint2(share * float(INVERSE)); int x = int(inverse[at.x]), y = int(inverse[INVERSE + at.y]);
+        for (int k = 0; k < 3; ++k) { x += share.x * (last.x - first.x) + first.x >= edges[x + 1] ? 1 : 0; y += (rows[y + 1] - to.y) * (last.y - first.y) <= 0 ? 1 : 0; x = min(x, int(g.size.x) - 1); y = min(y, int(g.size.y) - 1); }
+        part = float2((to.x - edges[x]) / (edges[x + 1] - edges[x]), (to.y - rows[y]) / (rows[y + 1] - rows[y])); return uint2(x, y);
+    }
+    kernel void blanked(device uint* list [[buffer(0)]]) { list[0] = 0; list[1] = 1; list[2] = 1; list[3] = 0; }
+    static void put(device atomic_uint* list, device uint* ids, bool wants, uint2 id) {
+        const uint all = simd_sum(uint(wants)), mine = simd_prefix_exclusive_sum(uint(wants)); if (all == 0) return; uint start = 0;
+        if (simd_is_first()) { start = atomic_fetch_add_explicit(list + 3, all, memory_order_relaxed); atomic_fetch_max_explicit(list, (start + all + 63) / 64, memory_order_relaxed); }
+        start = simd_broadcast_first(start); if (wants) ids[4 + start + mine] = id.x | id.y << 16;
+    }
+    kernel void borrow(constant Frame& f [[buffer(0)]], constant Pass& pass [[buffer(2)]], device const float* in [[buffer(3)]], device Record* out [[buffer(4)]], constant float* edges [[buffer(6)]],
+    #if PASSING
+                       device half2* passed [[buffer(7)]], device const half2* theirPassed [[buffer(8)]], device const float* theirBlocks [[buffer(9)]],
+    #endif
+                       constant Frame& g [[buffer(12)]], constant float* theirEdges [[buffer(13)]], constant float* inverse [[buffer(14)]], device const Record* theirs [[buffer(15)]], device const uchar4* picture [[buffer(16)]],
+                       device const Paint* theirPaint [[buffer(17)]], device Paint* paint [[buffer(18)]], device uint* shadeList [[buffer(19)]], device atomic_uint* shadeHead [[buffer(20)]], device uint* traceList [[buffer(21)]], device atomic_uint* traceHead [[buffer(22)]], PIXEL) {
+    #if ADAPTIVE
+        const bool there = !listed || at.x < list[3]; const uint2 id = listed ? (there ? uint2(list[4 + at.x] & 0xffff, list[4 + at.x] >> 16) : uint2(0)) : EVERY * at;
+    #else
+        const bool there = true;
+    #endif
+        const Aim look = aim(id, 1, f, edges); const float3 rd = look.rd, eye = f.eye.xyz; const uint2 block = id / pass.parent; const uint k = WORDS * (block.y * ((f.size.x + pass.parent - 1) / pass.parent) + block.x); const float clear = in[k];
+        bool found = false, agrees = false; Record r = { -1.0f, 0, kNothing, 0 }; float2 more = 0; uint2 theirPlace = 0;
+        if (there && clear >= f.far) { found = agrees = true; } else if (there) {
+            float t = clear; uint2 q = 0; float2 part = 0; bool good = true; float3 n = 0; Record s = r; float3 Q = 0; float slant = 0;
+            for (int i = 0; i < 3 && good; ++i) {
+                const float3 d = eye + t * rd - g.eye.xyz; const float z = dot(d, g.forward.xyz); if (z <= 0) { good = false; break; }
+                q = lookUp(float2(dot(d, g.right.xyz), dot(d, g.up.xyz)) / z, g, theirEdges, inverse, part); if (q.x == 0xffffffff) { good = false; break; }
+                s = theirs[q.y * g.size.x + q.x]; if (s.owner == kNothing) { good = false; break; }
+                Q = g.eye.xyz + s.t * aim(q, 1, g, theirEdges).rd; n = unpackNormal(s.normal); slant = -dot(rd, n); if (slant < 0.08f) { good = false; break; }
+                t = -dot(Q - eye, n) / slant;
+            }
+            const float wide = look.pixel * t;
+            if (good && t > 0 && (t - clear) * slant < 12.0f * wide && t > clear - wide) {
+                const float3 at = eye + t * rd; if (length_squared(at - Q) * slant * slant < 4.0f * wide * wide) {
+                    // The four pixels around the place, on the same shape and on one plane.
+                    const float3 d = at - g.eye.xyz; q = lookUp(float2(dot(d, g.right.xyz), dot(d, g.up.xyz)) / dot(d, g.forward.xyz), g, theirEdges, inverse, part);
+                    if (q.x != 0xffffffff) {
+                        const int2 a = int2(q) + int2(part.x < 0.5f ? -1 : 0, part.y < 0.5f ? -1 : 0); const float2 w = fract(part + 0.5f);
+                        if (all(a >= 0) && a.x + 1 < int(g.size.x) && a.y + 1 < int(g.size.y)) {
+                            found = true; int4 low = 255, high = 0; float3 normal = 0; half4 orbit = 0; half2 shade = 0; float lit = 0; more = 0;
+                            for (int c = 0; c < 4; ++c) {
+                                const uint2 to = uint2(a + int2(c & 1, c >> 1)); const uint j = to.y * g.size.x + to.x; const Record o = theirs[j]; if (o.owner != s.owner) { found = false; break; }
+                                const float3 away = g.eye.xyz + o.t * aim(to, 1, g, theirEdges).rd - at; if (abs(dot(away, n)) > 0.75f * wide) { found = false; break; }
+                                const int4 colour = int4(picture[j]); low = min(low, colour); high = max(high, colour);
+                                const float share = (c & 1 ? w.x : 1.0f - w.x) * (c >> 1 ? w.y : 1.0f - w.y); normal += share * unpackNormal(o.normal); lit += share * o.light;
+    #if PASSING
+                                more += share * float2(theirPassed[j]);
+                                // What it counted only says something about this place where its own block came as near.
+                                { const uint2 b = to / pass.parent; if ((o.t - theirBlocks[WORDS * (b.y * ((g.size.x + pass.parent - 1) / pass.parent) + b.x)]) * slant > 12.0f * wide) { found = false; break; } }
+    #endif
+                                if (PALETTE) { const Paint p = theirPaint[j]; orbit += half(share) * p.orbit; shade += half(share) * p.shade; }
+                            }
+                            if (found) {
+                                theirPlace = q; agrees = all(high - low < 12); r = { t, agrees ? packNormal(normal) : 1u, s.owner, lit };
+                                if (agrees && PALETTE) paint[id.y * f.size.x + id.x] = { orbit, shade, half2(0) };
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (found) {
+            out[id.y * f.size.x + id.x] = r;
+    #if PASSING
+            // What the block counted, and what the first eye counted from its own block to the same place.
+            float2 counts = 0; float owed = 0, theirsOwed = 0;
+    #if SHARED == 2
+            counts.y = in[k + 1];
+    #elif SHARED
+            counts = handed(in, id, 1, pass, f, clear, owed);
+    #endif
+            if (r.owner != kNothing) {
+                const uint2 b = theirPlace / pass.parent; const uint j = WORDS * (b.y * ((g.size.x + pass.parent - 1) / pass.parent) + b.x); more *= float2(4.0f, f.countedSteps);
+    #if SHARED == 2
+                more.y -= theirBlocks[j + 1];
+    #elif SHARED
+                more -= handed(theirBlocks, theirPlace, 1, pass, g, theirBlocks[j], theirsOwed);
+    #endif
+                counts += max(more, 0.0f);
+            }
+            passed[id.y * f.size.x + id.x] = half2(half(0.25f * counts.x), half(min(counts.y / f.countedSteps, 1.0f)));
+    #endif
+        }
+        put(shadeHead, shadeList, there && !agrees, id); put(traceHead, traceList, there && !found, id);
     }
     """
     static let regrouping = """
@@ -1325,7 +1423,7 @@ enum ShaderLibrary {
     static let interpolation = """
     kernel void emptied(device uint* list [[buffer(0)]]) { list[0] = 0; list[1] = 1; list[2] = 1; list[3] = 0; }
     kernel void interpolate(constant Frame& f [[buffer(0)]], device Record* records [[buffer(3)]], device uchar4* picture [[buffer(4)]], device uint* list [[buffer(10)]],
-                     device atomic_uint* counts [[buffer(11)]], uint2 cell [[thread_position_in_grid]]) {
+                     device atomic_uint* counts [[buffer(11)]], device Paint* paint [[buffer(7)]], uint2 cell [[thread_position_in_grid]]) {
         const uint w = f.size.x; const uint2 id = 2 * cell; const uint i = id.y * w + id.x, at[3] = { i + 1, i + w, i + w + 1 };
         const bool3 inside = bool3(id.x + 1 < w, id.y + 1 < f.size.y, id.x + 1 < w && id.y + 1 < f.size.y); bool agree = false;
         if (id.x + 2 < w && id.y + 2 < f.size.y) {
@@ -1341,6 +1439,10 @@ enum ShaderLibrary {
                     // What is evenly spaced on the screen is so in 1 / depth.
                     Record m = r[0];
                     if (hits) { const float a = 1.0f / r[0].t; m.t = k < 2 ? 2.0f / (a + 1.0f / r[k + 1].t) : 4.0f / (a + 1.0f / r[1].t + 1.0f / r[2].t + 1.0f / r[3].t); }
+                    #if EYES
+                    const int parts = k < 2 ? 2 : 4; half4 orbit = 0; half2 shade = 0; float3 n = 0; for (int c = 0; c < parts; ++c) { const int from_c = k == 1 && c == 1 ? 2 : c; if (hits) n += unpackNormal(r[from_c].normal); if (PALETTE) { orbit += paint[from[from_c]].orbit; shade += paint[from[from_c]].shade; } }
+                    if (hits) m.normal = packNormal(n); if (PALETTE) paint[at[k]] = { orbit / half(parts), shade / half(parts), half2(0) };
+                    #endif
                     records[at[k]] = m; picture[at[k]] = uchar4(mixed[k]);
                 }
             }

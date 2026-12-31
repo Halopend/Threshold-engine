@@ -28,6 +28,8 @@ public struct CompiledScene: Sendable {
     public let regroupsRays: Bool
     /// Whether lanes whose ray is done take the next one.
     public let refillsLanes: Bool
+    /// Whether the second eye takes from the first what both see.
+    public let sharesEyes: Bool
 }
 
 /// How nodes with an equation are drawn. `marched` exists to compare against.
@@ -41,8 +43,8 @@ public enum SceneCompiler {
     /// - Parameter adaptiveSampling: the passes draw only the pixels they are told to, and one more interpolates the others.
     /// - Parameter isExact: solve every repeat that can be, for exact edges. Marching is two to four times faster for repeats on
     ///   polytopes, but for cubes on the corners of cubes, and for solid repeats behind mirrors and similarities.
-    public static func compile(_ scene: Scene, strategy: Strategy = .solved, isExact: Bool = false, isLocked: Bool = false, sharesPassing: Bool = false, fixesPasses: Bool = false, adaptiveSampling: Bool = false, regroupsRays: Bool = false, refillsLanes: Bool = false) -> CompiledScene {
-        let numbers = isLocked ? "kLocked" : "a.v", shares = (scene.readsSteps ? 2 : 0) + (sharesPassing && scene.readsPassing ? 1 : 0)
+    public static func compile(_ scene: Scene, strategy: Strategy = .solved, isExact: Bool = false, isLocked: Bool = false, sharesPassing: Bool = false, fixesPasses: Bool = false, adaptiveSampling: Bool = false, regroupsRays: Bool = false, refillsLanes: Bool = false, sharesEyes: Bool = false) -> CompiledScene {
+        let refillsLanes = refillsLanes || sharesEyes, numbers = isLocked ? "kLocked" : "a.v", shares = (scene.readsSteps ? 2 : 0) + (sharesPassing && scene.readsPassing ? 1 : 0)
         var layout: [NodeID: Range<Int>] = [:], next = 0
         var functions: [String: String] = [:], forms = "", preludes: [String] = [], solve = "", occlude = "", march = "", blocks = "", rest = "", bent = "", bentHits = "", hasMarched = false, tears = false, orbits = "", alongside = ""
         var counted = "", fixedPasses: [Int: Int] = [:]
@@ -152,7 +154,7 @@ public enum SceneCompiler {
         static float fewerPasses(float3 p, constant Frame& f, constant Arena& a) { const bool clearing = kClears; FORMULA(\($0), \(numbers), \(f.isCut)) return e; }
         """ } ?? "")
         """ } ?? ""
-        let source = (adaptiveSampling ? "#define ADAPTIVE 1\n" : "") + """
+        let source = (adaptiveSampling ? "#define ADAPTIVE 1\n" : sharesEyes ? "#define ADAPTIVE 1\n#define EVERY 1\n" : "") + """
         #define STEPPED \(stepped == nil ? 0 : 1)
         #define PASSING \(scene.readsPassing ? 1 : 0)
         #define SHARED \(shares)
@@ -199,10 +201,14 @@ public enum SceneCompiler {
         \(own)
         \(ShaderLibrary.geometryPasses)
         \(regroupsRays ? [ShaderLibrary.regrouping, ShaderLibrary.geometry(waits: true), ShaderLibrary.geometry("resumed", waits: true, resumes: true)].joined(separator: "\n") : ShaderLibrary.geometry())
-        \(refillsLanes && bent.isEmpty ? "#define TURN \(Renderer.turn)\n" + ShaderLibrary.refilling : "")
+        \(refillsLanes && bent.isEmpty ? "#define TURN \(Renderer.turn)\n#define RAYS \(Renderer.chunk)\n" + ShaderLibrary.refilling : "")
+        #define PALETTE \(scene.palette != nil)
+        #define INVERSE \(Renderer.inverse)
+        #define EYES \(sharesEyes ? 1 : 0)
+        \(sharesEyes ? ShaderLibrary.borrowing : "")
         \(scene.palette == nil ? "" : ShaderLibrary.orbits(orbits, alongside))
         """ + (adaptiveSampling ? "\n" + ShaderLibrary.interpolation : "")
-        return CompiledScene(geometrySource: source, fixedPasses: fixedPasses, layout: layout, wordCount: count, hasMarchedNodes: hasMarched, marchesNearby: scene.clearing != nil && !bent.isEmpty, gathers: scene.palette != nil, countsPassing: scene.readsPassing, blockWords: shares == 3 ? 3 : shares > 0 ? 2 : 1, adaptiveSampling: adaptiveSampling, regroupsRays: regroupsRays, refillsLanes: refillsLanes && bent.isEmpty && hasMarched)
+        return CompiledScene(geometrySource: source, fixedPasses: fixedPasses, layout: layout, wordCount: count, hasMarchedNodes: hasMarched, marchesNearby: scene.clearing != nil && !bent.isEmpty, gathers: scene.palette != nil, countsPassing: scene.readsPassing, blockWords: shares == 3 ? 3 : shares > 0 ? 2 : 1, adaptiveSampling: adaptiveSampling, regroupsRays: regroupsRays, refillsLanes: refillsLanes && bent.isEmpty && hasMarched, sharesEyes: sharesEyes && bent.isEmpty && hasMarched)
     }
 
     /// The formula that says how rays step, where it can: it stands alone, and nothing bends space before it.
