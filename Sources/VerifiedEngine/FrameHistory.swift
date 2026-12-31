@@ -14,13 +14,32 @@ public final class FrameHistory {
     private struct Place { var eye = SIMD4<Float>(), right = SIMD4<Float>(), up = SIMD4<Float>(), forward = SIMD4<Float>() }
     private struct Gather { var now = Place(), was = Place(), traced = SIMD2<UInt32>(), shown = SIMD2<UInt32>(), shift = SIMD2<Float>(), longest: Float = 0, room: Float = 0, isFresh: UInt32 = 0, pad = SIMD3<UInt32>() }
     private struct Eye { var view: EyeView, edges: MTLBuffer, pictures: [MTLTexture], distances: [MTLTexture], last: Int }
-    private let device: MTLDevice, pipeline: MTLComputePipelineState
+    private let device: MTLDevice, pipeline: MTLComputePipelineState, showPipeline: MTLRenderPipelineState?, writesDepth: MTLDepthStencilState, decodes: Bool
     private var eyes: [Eye?] = [], frame = 0, shift = SIMD2<Float>()
 
-    public init(device: MTLDevice) throws {
-        self.device = device
-        pipeline = try device.makeComputePipelineState(function: device.makeLibrary(source: Self.source, options: nil).makeFunction(name: "gather")!)
+    /// Compiles, so make it away from the thread that draws. With the formats of a display it can also `show`.
+    public init(device: MTLDevice, color: MTLPixelFormat = .invalid, depth: MTLPixelFormat = .invalid) throws {
+        self.device = device; let library = try device.makeLibrary(source: Self.source, options: nil)
+        pipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "gather")!)
+        let about = MTLRenderPipelineDescriptor(); about.vertexFunction = library.makeFunction(name: "whole"); about.fragmentFunction = library.makeFunction(name: "remembered")
+        about.colorAttachments[0].pixelFormat = color; about.depthAttachmentPixelFormat = depth
+        showPipeline = color == .invalid ? nil : try device.makeRenderPipelineState(descriptor: about)
+        // A display that encodes sRGB itself, or keeps linear light, takes the colours as they are remembered.
+        decodes = [.bgra8Unorm_srgb, .rgba8Unorm_srgb, .rgba16Float].contains(color)
+        let state = MTLDepthStencilDescriptor(); state.depthCompareFunction = .always; state.isDepthWriteEnabled = true; writesDepth = device.makeDepthStencilState(descriptor: state)!
     }
+
+    /// Adds what is remembered of an eye to a render pass with a depth attachment and one slice, at `corner` of its target, as `Renderer.show` does with a picture.
+    public func show(eye i: Int, corner: SIMD2<Float> = .zero, in encoder: MTLRenderCommandEncoder) {
+        guard let showPipeline, eyes.indices.contains(i), let eye = eyes[i] else { return }
+        let view = eye.view; var shown = Shown(right: SIMD4(view.right, 0), up: SIMD4(view.up, 0), forward: SIMD4(view.forward, view.far), depths: SIMD2(view.depths.x, view.depths.y * view.unit), corner: corner, width: UInt32(view.width), encodes: decodes ? 0 : 1)
+        encoder.setRenderPipelineState(showPipeline); encoder.setDepthStencilState(writesDepth)
+        encoder.setViewport(MTLViewport(originX: Double(corner.x), originY: Double(corner.y), width: Double(view.width), height: Double(view.height), znear: 0, zfar: 1))
+        encoder.setFragmentBytes(&shown, length: MemoryLayout<Shown>.stride, index: 0); encoder.setFragmentBuffer(eye.edges, offset: 0, index: 1)
+        encoder.setFragmentTexture(eye.pictures[eye.last], index: 0); encoder.setFragmentTexture(eye.distances[eye.last], index: 1)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+    }
+    private struct Shown { var right: SIMD4<Float>, up: SIMD4<Float>, forward: SIMD4<Float>, depths: SIMD2<Float>, corner: SIMD2<Float>, width: UInt32, encodes: UInt32, pad = SIMD2<UInt32>() }
 
     /// Forgets everything: for another scene, or after a jump.
     public func reset() { eyes = [] }
@@ -53,7 +72,7 @@ public final class FrameHistory {
         for (i, view) in shown.enumerated() {
             let edges = view.columns + view.rows, buffer = device.makeBuffer(bytes: edges, length: edges.count * 4, options: .storageModeShared)!
             let old = eyes[i].flatMap { $0.view.width == view.width && $0.view.height == view.height ? $0 : nil }
-            var eye = old ?? Eye(view: view, edges: buffer, pictures: textures(view, .rgba16Float), distances: textures(view, .rg32Float), last: 0)
+            var eye = old ?? Eye(view: view, edges: buffer, pictures: textures(view, .rgba16Float), distances: textures(view, .rgba16Float), last: 0)
             var g = Gather(now: Self.place(view), was: Self.place(eye.view), traced: SIMD2(UInt32(traced[i].width), UInt32(traced[i].height)), shown: SIMD2(UInt32(view.width), UInt32(view.height)), shift: shift, longest: longest, room: room)
             g.isFresh = old == nil || Self.jumped(eye.view, view) ? 1 : 0
             encoder.setBytes(&g, length: MemoryLayout<Gather>.stride, index: 0)
@@ -110,6 +129,8 @@ public final class FrameHistory {
             const float3 s = apart(c.rgb); mean += s; square += s * s;
             if (records[i].owner != 0xffffffff) near = min(near, records[i].t);
         } }
+        // What the display is told: the distance of the ray that went nearest to this pixel's middle, not of the nearest thing around.
+        const int2 own = clamp(mid, int2(0), int2(g.traced) - 1); const Record hit = records[own.y * int(g.traced.x) + own.x]; const float shown = hit.owner == 0xffffffff ? g.now.eye.w : hit.t;
         mean /= 9.0f; const float3 spread = g.room * sqrt(max(square / 9.0f - mean * mean, 0.0f)) + 0.004f;
         // Where this was one frame ago. What is hit is lined up by its place, what is not by its direction alone.
         constant float* rows = edges + g.shown.x + 1; constant float* wasRows = wasEdges + g.shown.x + 1;
@@ -128,8 +149,19 @@ public final class FrameHistory {
             }
         }
         const float weight = min(closest, 1.0f), sum = count + weight;
-        const float4 c = count < 0.5f ? wide / widest : (old * count + close / max(closest, 1e-6f) * weight) / sum;
-        out.write(c, id); far.write(float4(near, min(max(sum, 0.5f), g.longest), 0, 0), id);
+        float4 c = count < 0.5f ? wide / widest : (old * count + close / max(closest, 1e-6f) * weight) / sum; if (c.a > 0.998f) c.a = 1.0f;   // what is whole stays whole
+        out.write(c, id); far.write(float4(near, min(max(sum, 0.5f), g.longest), shown, 0), id);
+    }
+    struct Shown { float4 right, up, forward; float2 depths, corner; uint width, encodes; uint2 pad; };   // forward.w: how far is drawn
+    struct Painted { float4 color [[color(0)]]; float depth [[depth(any)]]; };
+    vertex float4 whole(uint i [[vertex_id]]) { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }
+    // As the renderer's own: a ray that found nothing is as far as can be, but never the 0 that a headset takes for a pixel nobody drew.
+    fragment Painted remembered(float4 at [[position]], constant Shown& s [[buffer(0)]], constant float* edges [[buffer(1)]], texture2d<float> picture [[texture(0)]], texture2d<float> far [[texture(1)]]) {
+        const uint2 id = uint2(at.xy - s.corner); constant float* rows = edges + s.width + 1; const float4 c = picture.read(id); const float t = far.read(id).z;
+        const float2 look = 0.5f * float2(edges[id.x] + edges[id.x + 1], rows[id.y] + rows[id.y + 1]);
+        const float ahead = t / length(float3(look, 1.0f)), depth = t < 0.999f * s.forward.w ? clamp((s.depths.y - s.depths.x * ahead) / ahead, 1e-7f, 1.0f) : clamp(-s.depths.x, 1e-7f, 1.0f - 1e-6f);
+        const float3 e = select(1.055f * pow(max(c.rgb, 1e-6f), 1.0f / 2.4f) - 0.055f, 12.92f * c.rgb, c.rgb <= 0.0031308f);
+        return { float4(s.encodes ? e : c.rgb, c.a), depth };
     }
     """
 }
