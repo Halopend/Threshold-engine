@@ -173,8 +173,7 @@ public struct FormulaFile: Sendable, Identifiable {
         let m = simd_float3x3(turn ?? simd_quatf(angle: 0, axis: SIMD3(0, 1, 0)))
         var made = Formula(function: function, source: program, values: [Float(iterations ?? self.iterations)] + slots + (0..<3).flatMap { [m[$0].x, m[$0].y, m[$0].z] } + [turn == nil ? 0 : 1] + nearer,
         container: container, isCut: true, step: step, prelude: Self.support, orbit: gathers ? function + "_orbit" : nil, tear: tears ? "\(function)_file::\(function)_edge" : nil)
-        // A number that changes from place to place cannot be written into the program.
-        made.count = asked == nil ? 0 : nil; made.eyeValues = asked == nil ? nil : 27; made.steps = steps; if tears { made.crossing = "\(function)_file::\(function)_crossing" }; if faces { made.facing = "\(function)_file::\(function)_facing"; made.fewer = "\(function)_file::\(function)_fewer" }
+        made.count = 0; made.eyeValues = asked == nil ? nil : 27; made.steps = steps; if tears { made.crossing = "\(function)_file::\(function)_crossing" }; if faces { made.facing = "\(function)_file::\(function)_facing"; made.fewer = "\(function)_file::\(function)_fewer" }
         return made
     }
 

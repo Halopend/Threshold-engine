@@ -59,7 +59,8 @@ extension ShaderLibrary {
     /// The look pass for a surface and these atmospheres. `air` holds the way into the first shape's space, the time and the
     /// inverse of the shape's size, then the surface's own numbers if there is one, then 16 for each atmosphere. `passing` is
     /// what the geometry pass counted on the way.
-    static func look(_ surface: Surface?, _ all: [Atmosphere]) -> String {
+    static func look(_ surface: Surface?, _ all: [Atmosphere], adaptiveSampling: Bool = false) -> String {
+        if adaptiveSampling { return "#define ADAPTIVE 1\n" + look(surface, all) }
         guard surface != nil || !all.isEmpty else { return look.replacing("AIR_FUNCTIONS", with: "") }
         var sources: [String] = surface.map { [$0.source] } ?? []; for a in all where !sources.contains(a.source) { sources.append(a.source) }
         let first = surface == nil ? 4 : 4 + surfaceRows
