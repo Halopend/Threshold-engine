@@ -188,7 +188,7 @@ public final class Renderer {
     /// is what an atmosphere asks for steps or nearness: a solved ray takes no steps, and would glow nowhere. The light's map is made
     /// of straight rays, and mirrors that move with the viewer would have it made again for every frame.
     private static func fitting(_ options: Options, _ scene: Scene) -> Options {
-        var options = options
+        var options = options; if SceneCompiler.following(scene) != nil { options.isLocked = false }
         // Rays that share a step would all land where one of them does. A coarse grid knows nothing of the cuts they pass through.
         if let (_, steps) = SceneCompiler.steps(scene) { options.sharesRays = false; options.sharesPassing = false; options.bakesShade = false; options.steps = max(steps.count, 1) }
         guard scene.bounds != nil || scene.readsPassing || scene.mirrors != nil else { return options }
@@ -319,15 +319,18 @@ public final class Renderer {
         // A distance reads the viewer only where room is cleared around them. A camera that turns, or moves through a shape without
         // such room, finds the grid as it left it.
         let gridWanted = drawn.isEmpty || shared.grid.w <= 0 ? nil : GridKey(source: compiled.geometrySource, arena: arena, reads: [shared.grid, scene.clearing == nil ? .zero : frames[drawn[0]].viewer * SIMD4(1, 1, 1, 0), shared.clearing, shared.bounds, shared.edge, shared.mirrorsAt, shared.mirrorA, shared.mirrorB])
+        // What follows the eye is told where that is only now: the light's map and the grid are of the whole shape, and stay.
+        let (near, placed) = Self.followed(scene, compiled, arena, options, views, frames)
         if !drawn.isEmpty { pass(\.geometry) { encoder in
             bind(arena, to: encoder); encoder.setBuffer(lightBuffers.last!, offset: 0, index: 5)
             if let bake = program.bake, let gridWanted, gridWanted != gridKey {   // the room kept clear is centred on the viewer, so one grid serves every eye
                 let n = Self.gridCells; encoder.setBytes(&frames[drawn[0]], length: MemoryLayout<Frame>.stride, index: 0); encoder.setTexture(grid, index: 0); encoder.setComputePipelineState(bake)
                 encoder.dispatchThreads(MTLSize(width: n, height: n, depth: n), threadsPerThreadgroup: MTLSize(width: 4, height: 4, depth: 4))
             } else if program.orbits != nil { encoder.setTexture(grid, index: 0) }
+            if compiled.follows { bind(placed, to: encoder) }
             for i in drawn {
-                let eye = eyes[i]; var parent: UInt32 = 0
-                encoder.setBytes(&frames[i], length: MemoryLayout<Frame>.stride, index: 0); encoder.setBuffer(eye.edges, offset: 0, index: 6)
+                let eye = eyes[i]; var parent: UInt32 = 0, frame = near[i]
+                encoder.setBytes(&frame, length: MemoryLayout<Frame>.stride, index: 0); encoder.setBuffer(eye.edges, offset: 0, index: 6)
                 encoder.setBuffer(eye.blocks[0], offset: 0, index: 3)
                 if options.sharesRays && compiled.hasMarchedNodes {
                     encoder.setComputePipelineState(program.blocks)
@@ -373,6 +376,20 @@ public final class Renderer {
                 dispatch(encoder, eyes[i].width, eyes[i].height)
             }
         }
+    }
+
+    /// For a formula that follows the eye: the frames measured from the viewer, and the values with what it asked for. Single
+    /// precision then holds the small distances to what is near, not where that lies in the scene.
+    private static func followed(_ scene: Scene, _ compiled: CompiledScene, _ arena: [Float], _ options: Options, _ views: [EyeView], _ frames: [Frame]) -> ([Frame], [Float]) {
+        guard compiled.follows, let view = views.first, let node = scene.nodes.first, let f = SceneCompiler.following(scene), let follows = f.follows, let from = f.eyeValues else { return (frames, arena) }
+        let at = view.viewer, here = SIMD4(at, 0), start = compiled.layout[node.id]!.lowerBound; var arena = arena
+        func way(_ k: Int) -> Double { let w = arena[(start + 4 * k)...].prefix(4).map(Double.init); return w[0] * Double(at.x) + w[1] * Double(at.y) + w[2] * Double(at.z) + w[3] }
+        let eye = SIMD3(way(0), way(1), way(2)); for k in 0..<3 { arena[start + 4 * k + 3] = 0 }
+        arena[start + 13] = 1e6   // the container is not around the viewer
+        func finest(_ edges: [Float]) -> Float { zip(edges, edges.dropFirst()).reduce(Float.infinity) { min($0, abs($1.1 - $1.0)) } }
+        let pixel = 2 * options.hitSize * min(finest(view.columns), finest(view.rows)), at27 = start + SceneCompiler.placedWords + from
+        for (k, v) in follows(f.values, eye, pixel).enumerated() { arena[at27 + k] = v }
+        return (frames.map { var f = $0; f.eye -= here; f.viewer -= here; f.marched -= here; f.bounds -= here; f.spot -= here; f.grid -= here; return f }, arena)
     }
 
     /// What the atmospheres read: the way into the first shape's space, the time and the inverse of its size, then the surface's values and theirs.

@@ -74,6 +74,39 @@ let scenes: [(String, Scene)] = leveled ? [("mixed", spread(nested(.solid(corner
     let out = CGImageDestinationCreateWithURL(URL(fileURLWithPath: "\(folder)/\(name).png") as CFURL, UTType.png.identifier as CFString, 1, nil)!
     CGImageDestinationAddImage(out, image, nil); CGImageDestinationFinalize(out)
 }
+/// `engine-demo bulb folder`: the Mandelbulb from its file and the one that follows the eye, nearer and nearer.
+if CommandLine.arguments.dropFirst().first == "bulb", let folder = CommandLine.arguments.dropFirst(2).first {
+    let file = try FormulaFile(contentsOf: engine.appending(path: "Formulas/Mandelbulb.threshfx")), side = 1280
+    func height(_ out: SIMD3<Double>, _ cosine: Bool) -> Double {
+        var t = 3.0
+        for _ in 0..<2000 {
+            let c = t * out; var z = c, stretch = 1.0
+            for _ in 0..<26 where simd_length_squared(z) < 4 {
+                let r = simd_length(z), across = (z.x * z.x + z.y * z.y).squareRoot(), high = 8 * atan2(z.z, across), round = 8 * atan2(z.y, z.x); stretch = 8 * pow(r, 7) * stretch + 1
+                let flat = cosine ? -sin(high) : cos(high), up = cosine ? cos(high) : sin(high); z = pow(r, 8) * SIMD3(flat * cos(round), flat * sin(round), up) + c
+            }
+            let r = simd_length(z); if r < 1 { break }; let e = 0.5 * r * log(r) / stretch; t -= e; if e < 1e-12 { break }
+        }
+        return t
+    }
+    for (form, cosine) in [("sine", false), ("cosine", true)] {
+        let out = SIMD3(cos(0.37) * cos(-0.97), cos(0.37) * sin(-0.97), sin(0.37)), ground = height(out, cosine)
+        for zoom in [1.0, 5, 50, 500, 5000, 50000] {
+            let eye = SIMD3<Float>((ground + 1.55 / zoom) * out), right = SIMD3<Float>(simd_normalize(simd_cross(SIMD3(0, 0, 1), out))), forward = -SIMD3<Float>(out), pixel = 2 * tan(Float(0.45)) / Float(side)
+            let edges = (0...side).map { (Float($0) - Float(side) / 2) * pixel }
+            let view = EyeView(eye: eye, right: right, up: simd_cross(right, forward), forward: forward, columns: edges, rows: edges.reversed())
+            for (name, formula) in [("file", file.formula([5: cosine ? 1 : 0], container: 100)), ("near", Formula.mandelbulb([5: cosine ? 1 : 0], container: 100))] {
+                var scene = Scene(nodes: [Node(.formula(formula), color: SIMD3(0.9, 0.7, 0.45))]); var palette = Palette()
+                palette.stops = [SIMD4(0.03, 0.10, 0.30, 0), SIMD4(0.1, 0.45, 0.6, 0.35), SIMD4(0.9, 0.75, 0.5, 0.7), SIMD4(0.45, 0.08, 0.12, 1)]; scene.palette = palette; scene.light = simd_normalize(SIMD3(0.5, -0.45, 0.75))
+                let options = Renderer.Options(castsShadows: false); try renderer.render(scene, views: [view], options: options)
+                let times = try (0..<9).map { _ in let t = try renderer.render(scene, views: [view], options: options); return (t.geometry, t.look) }
+                print(form, Int(zoom), name, String(format: "geometry %.2f ms, look %.2f ms", times.map(\.0).sorted()[4], times.map(\.1).sorted()[4]))
+                save("\(form)-\(Int(zoom))-\(name)", width: side, height: side, in: folder)
+            }
+        }
+    }
+    exit(0)
+}
 /// `engine-demo scenes folder [part of a name]`: every scene of the app that the engine can draw whole.
 /// With `<scene>.depth` files in the folder (1024 x 1024 floats, the app's own depth), compares every pixel.
 if CommandLine.arguments.dropFirst().first == "scenes", let folder = CommandLine.arguments.dropFirst(2).first {

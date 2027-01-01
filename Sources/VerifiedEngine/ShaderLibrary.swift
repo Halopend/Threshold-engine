@@ -866,6 +866,8 @@ enum ShaderLibrary {
     #define WAY(M, D) (D)
     #endif
     struct Pass { uint block, parent; };
+    // How much further than its distance a ray steps where it can tell that it went too far.
+    constant float kLonger = 1.2f;
     // For an atmosphere that asks how close a ray passed to surfaces: each step nearer than this, in the shape's own size,
     // counts for as much as it is nearer. A step is as long as the shape is near, so this adds up the way itself, however it was
     // cut into steps. Steps that all but touch count by their length too, but no more of them for finer pixels. A ray that
@@ -1022,11 +1024,15 @@ enum ShaderLibrary {
                 const float stop = min(hit.t, f.far); int who = -1; PIECE(piece)
     #if STEPPED
                 t = max(t, f.stepping.x); float before_e = 0, came = 0;
+    #elif SIGNED
+                float moved = 0;
     #endif
                 for (int i = 0; i < int(f.steps) && t < stop; ++i) {
                     float tear = 1e9f, e = marchRest(ALONG(piece, eye, rd, t), f, a, who, tear);
     #if STEPPED
                     const float cone = f.stepping.w * t, near_e = f.stepping.y + f.stepping.z * t, touching = max(near_e, cone);
+    #elif SIGNED
+                    const float touching = 0;
     #else
                     const float touching = f.hitSize * pixel * t * f.step;
     #endif
@@ -1034,18 +1040,24 @@ enum ShaderLibrary {
     #if PASSING
                         const float spare = (touching - e) / (over + touching - e); before -= last * spare; taken -= step * spare;
     #endif
+    #if SIGNED
+                        // Inside: back to where the ray went in, to half a pixel.
+                        for (float from = t - moved; t - from > 0.5f * pixel * t; ) { const float half_way = 0.5f * (from + t); int other; if (marchRest(eye + half_way * rd, f, a, other, tear) < 0) t = half_way; else from = half_way; }
+    #endif
                         landed = true; break;
                     }
     #if PASSING
-                    const float near = 0.0008f * t, touch = max(near + 0.0005f * f.unit, kPixels * pixel * t), counted = max(kNear - e / f.unit, 0.0f) * seen(t, f);
+                    const float near = 0.0008f * t, longer = SIGNED ? kLonger : 1.0f, touch = max(near + 0.0005f * f.unit, kPixels * pixel * t), counted = longer * max(kNear - e / f.unit, 0.0f) * seen(t, f);
                     last = counted * clamp(1.5f * e / max(near, 1e-9f) - 1.0f, 0.0f, 1.0f); over = e - touching;
-                    passing += counted * min(e / touch, 1.0f); before += last; step = min(e / touch, 1.0f); taken += step * min((f.far - t) / e, 1.0f);
+                    passing += counted * min(e / touch, 1.0f); before += last; step = longer * min(e / touch, 1.0f); taken += step * min((f.far - t) / e, 1.0f);
     #endif
     #if STEPPED
                     // On the way to a wide hit the steps shorten, so that none passes through it. Then to the next jump, and just across.
                     const float move = cone < near_e || (came > 0 && e >= before_e) ? e : min(e, 2.0f * e - 1.8f * touching);
                     const float jump = nextJump(ALONG(piece, eye, rd, t), WAY(piece, rd), a); before_e = e;
                     if (move >= jump) { t += jump; t += 2e-6f * max(t, length(eye)); came = 0; } else { t += move; came = move; }
+    #elif SIGNED
+                    moved = max(kLonger * e, 0.1f * pixel * t); t += moved;
     #else
                     t += kTears ? min(e, tear + 0.25f * pixel * t + 1e-5f) : e;   // to the tear, and just across (step_to_cut)
     #endif
