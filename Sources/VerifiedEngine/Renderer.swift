@@ -77,6 +77,8 @@ public final class Renderer {
         /// How far apart, of 255, the colours of four rays may be for adaptive sampling to interpolate between them. More is
         /// faster and leaves out fainter detail; edges in depth are always drawn.
         public var agreesWithin = 12
+        /// Whether adaptive sampling looks for what is thinner than the gap between its first rays. Off for the picture from before that.
+        public var seeksThinShapes = true
         /// Stops rays after some steps and packs those that are not there yet into full groups of threads, which otherwise wait for
         /// their longest ray. The same picture. Worth it where long and short rays are neighbours.
         public var regroupsRays = false
@@ -475,7 +477,7 @@ public final class Renderer {
                     each { i in eye(i); e.setComputePipelineState(tracer); e.setBytes(&pass, length: 8, index: 2); e.setBytes(&every, length: 8, index: 12); e.setBytes(&listed, length: 4, index: 11); e.setBuffer(eyes[i].list, offset: 0, index: 10)
                         e.setBuffer(eyes[i].blocks.last!, offset: 0, index: 3); e.setBuffer(eyes[i].records, offset: 0, index: 4); if let passed = eyes[i].passed { e.setBuffer(passed, offset: 0, index: 7) }
                         if compiled.queuesHits { e.setBuffer(eyes[i].traceList, offset: 0, index: 8); e.setBuffer(eyes[i].traceList, offset: 0, index: 9) }
-                        if compiled.sharesQueue { e.setBuffer(eyes[i].line, offset: 0, index: 13); e.dispatchThreadgroups(MTLSize(width: eyes[i].width * eyes[i].height < Self.fewPixels ? min(Self.workers, 256) : Self.workers, height: 1, depth: 1), threadsPerThreadgroup: narrow) }
+                        if compiled.sharesQueue { e.setBuffer(eyes[i].line, offset: 0, index: 13); e.dispatchThreadgroups(MTLSize(width: options.seeksThinShapes && eyes[i].width * eyes[i].height < Self.fewPixels ? min(Self.workers, 256) : Self.workers, height: 1, depth: 1), threadsPerThreadgroup: narrow) }
                         else if pixels == .listed { e.dispatchThreadgroups(indirectBuffer: eyes[i].chunked, indirectBufferOffset: 0, threadsPerThreadgroup: narrow) }
                         else { e.dispatchThreadgroups(MTLSize(width: (eyes[i].width + span - 1) / span, height: (eyes[i].height + tall - 1) / tall, depth: 1), threadsPerThreadgroup: narrow) } }
                     func onHits(_ i: Int) { var eye = eyes[i]; if compiled.queuesHits { eye.list = eye.traceList }; dispatch(e, eye, compiled.queuesHits ? .listed : pixels) }
@@ -499,7 +501,7 @@ public final class Renderer {
                     rays(.listed); for i in drawn { blank(eyes[i].list) }; wait()
                 }
                 if let interpolate = program.interpolate {
-                    each { i in eye(i); e.setComputePipelineState(interpolate); var block = parent; e.setBytes(&block, length: 4, index: 13); e.setBuffer(eyes[i].blocks.last!, offset: 0, index: 12); e.setBuffer(eyes[i].records, offset: 0, index: 3); e.setBuffer(eyes[i].picture, offset: 0, index: 4); e.setBuffer(eyes[i].orbits, offset: 0, index: 7)
+                    each { i in eye(i); e.setComputePipelineState(interpolate); var block = options.seeksThinShapes ? parent : 0; e.setBytes(&block, length: 4, index: 13); e.setBuffer(eyes[i].blocks.last!, offset: 0, index: 12); e.setBuffer(eyes[i].records, offset: 0, index: 3); e.setBuffer(eyes[i].picture, offset: 0, index: 4); e.setBuffer(eyes[i].orbits, offset: 0, index: 7)
                         e.setBuffer(eyes[i].list, offset: 0, index: 10); e.setBuffer(eyes[i].list, offset: 0, index: 11); dispatch(e, (eyes[i].width + 1) / 2, (eyes[i].height + 1) / 2) }
                     rays(.listed)
                 }
@@ -549,7 +551,7 @@ public final class Renderer {
                 encoder.setComputePipelineState(empty); encoder.setBuffer(eye.list, offset: 0, index: 0); dispatch(encoder, 1, 1)
                 encoder.setBytes(&frames[i], length: MemoryLayout<Frame>.stride, index: 0); encoder.setBuffer(eye.records, offset: 0, index: 3); encoder.setBuffer(eye.picture, offset: 0, index: 4)
                 encoder.setBuffer(eye.list, offset: 0, index: 10); encoder.setBuffer(eye.list, offset: 0, index: 11)
-                if let orbits = eye.orbits, compiled.sharesEyes { encoder.setBuffer(orbits, offset: 0, index: 7) }; encoder.setBuffer(eye.edges, offset: 0, index: 6); encoder.setComputePipelineState(interpolate); var block = options.sharesRays && compiled.hasMarchedNodes ? Self.blockSizes.last! : 0; encoder.setBytes(&block, length: 4, index: 13); encoder.setBuffer(eye.blocks.last!, offset: 0, index: 12); dispatch(encoder, (eye.width + 1) / 2, (eye.height + 1) / 2)
+                if let orbits = eye.orbits, compiled.sharesEyes { encoder.setBuffer(orbits, offset: 0, index: 7) }; encoder.setBuffer(eye.edges, offset: 0, index: 6); encoder.setComputePipelineState(interpolate); var block = options.seeksThinShapes && options.sharesRays && compiled.hasMarchedNodes ? Self.blockSizes.last! : 0; encoder.setBytes(&block, length: 4, index: 13); encoder.setBuffer(eye.blocks.last!, offset: 0, index: 12); dispatch(encoder, (eye.width + 1) / 2, (eye.height + 1) / 2)
                 encoder.setBuffer(eye.blocks.last!, offset: 0, index: 3); encoder.setBuffer(eye.edges, offset: 0, index: 6)
                 trace(encoder, i, options.sharesRays && compiled.hasMarchedNodes ? Self.blockSizes.last! : 0, .listed)
             }
