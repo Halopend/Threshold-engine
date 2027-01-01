@@ -85,7 +85,7 @@ public final class Renderer {
     private let queue: MTLCommandQueue, showPipeline: MTLComputePipelineState
     private let lookLibrary: MTLLibrary, writesDepth: MTLDepthStencilState
     private var shownPipelines: [[UInt]: MTLRenderPipelineState] = [:]
-    fileprivate struct Program { let blocks, lightBlocks, geometry: MTLComputePipelineState, nearby, orbits, bake: MTLComputePipelineState? }
+    fileprivate struct Program { let blocks, lightBlocks, geometry: MTLComputePipelineState, nearby, landings, orbits, bake: MTLComputePipelineState? }
     /// What was built so far. Behind a lock, so that one thread can build while another draws.
     private struct Built: @unchecked Sendable {
         var programs: [String: Program] = [:], geometryCompiles = 0, lastCompileSeconds = 0.0
@@ -202,7 +202,7 @@ public final class Renderer {
         let library: MTLLibrary
         do { library = try self.library(source) } catch { built.withLock { $0.failures[source] = error }; throw error }
         func pipeline(_ name: String) throws -> MTLComputePipelineState { try device.makeComputePipelineState(function: library.makeFunction(name: name)!) }
-        let made = Program(blocks: try pipeline("blocks"), lightBlocks: try pipeline("lightBlocks"), geometry: try pipeline("geometry"), nearby: compiled.marchesNearby ? try pipeline("nearby") : nil, orbits: compiled.gathers ? try pipeline("orbits") : nil, bake: compiled.gathers ? try pipeline("bake") : nil)
+        let made = Program(blocks: try pipeline("blocks"), lightBlocks: try pipeline("lightBlocks"), geometry: try pipeline("geometry"), nearby: compiled.marchesNearby ? try pipeline("nearby") : nil, landings: compiled.follows ? try pipeline("landings") : nil, orbits: compiled.gathers ? try pipeline("orbits") : nil, bake: compiled.gathers ? try pipeline("bake") : nil)
         let seconds = (ContinuousClock.now - start) / .seconds(1)
         built.withLock { $0.geometryCompiles += 1; $0.lastCompileSeconds = seconds; $0.programs[source] = made }
         return made
@@ -320,7 +320,7 @@ public final class Renderer {
         // such room, finds the grid as it left it.
         let gridWanted = drawn.isEmpty || shared.grid.w <= 0 ? nil : GridKey(source: compiled.geometrySource, arena: arena, reads: [shared.grid, scene.clearing == nil ? .zero : frames[drawn[0]].viewer * SIMD4(1, 1, 1, 0), shared.clearing, shared.bounds, shared.edge, shared.mirrorsAt, shared.mirrorA, shared.mirrorB])
         // What follows the eye is told where that is only now: the light's map and the grid are of the whole shape, and stay.
-        let (near, placed) = Self.followed(scene, compiled, arena, options, views, frames)
+        let (near, placed, pixelAt) = Self.followed(scene, compiled, arena, options, views, frames)
         if !drawn.isEmpty { pass(\.geometry) { encoder in
             bind(arena, to: encoder); encoder.setBuffer(lightBuffers.last!, offset: 0, index: 5)
             if let bake = program.bake, let gridWanted, gridWanted != gridKey {   // the room kept clear is centred on the viewer, so one grid serves every eye
@@ -338,15 +338,23 @@ public final class Renderer {
                         var pass = SIMD2<UInt32>(block, parent)
                         encoder.setBytes(&pass, length: 8, index: 2)
                         encoder.setBuffer(eye.blocks[max(k - 1, 0)], offset: 0, index: 3); encoder.setBuffer(eye.blocks[k], offset: 0, index: 4)
+                        // A block sees the shape in the detail of its own size, so that it cannot step over thin folds.
+                        if let at = pixelAt { var coarse = placed; coarse[at] *= Float(block); bind(coarse, to: encoder) }
                         dispatch(encoder, (eye.width + Int(block) - 1) / Int(block), (eye.height + Int(block) - 1) / Int(block))
                         parent = block
                     }
                     encoder.setBuffer(eye.blocks.last!, offset: 0, index: 3)
+                    if pixelAt != nil { bind(placed, to: encoder) }
                 }
                 var pass = SIMD2<UInt32>(1, parent)
                 encoder.setBytes(&pass, length: 8, index: 2); encoder.setBuffer(eye.records, offset: 0, index: 4)
                 if let nearby = program.nearby { encoder.setComputePipelineState(nearby); dispatch(encoder, eye.width, eye.height) }
-                encoder.setComputePipelineState(program.geometry); if let passed = eye.passed, compiled.countsPassing { encoder.setBuffer(passed, offset: 0, index: 7) }
+                if let passed = eye.passed, compiled.countsPassing { encoder.setBuffer(passed, offset: 0, index: 7) }
+                if let landings = program.landings {
+                    encoder.setComputePipelineState(landings); encoder.setThreadgroupMemoryLength(16, index: 0)
+                    encoder.dispatchThreadgroups(MTLSize(width: (eye.width + 31) / 32, height: (eye.height + 31) / 32, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
+                }
+                encoder.setComputePipelineState(program.geometry)
                 dispatch(encoder, eye.width, eye.height)
                 if let orbits = program.orbits {
                     // How many levels share the gradient. 0 for a shape without any.
@@ -379,17 +387,18 @@ public final class Renderer {
     }
 
     /// For a formula that follows the eye: the frames measured from the viewer, and the values with what it asked for. Single
-    /// precision then holds the small distances to what is near, not where that lies in the scene.
-    private static func followed(_ scene: Scene, _ compiled: CompiledScene, _ arena: [Float], _ options: Options, _ views: [EyeView], _ frames: [Frame]) -> ([Frame], [Float]) {
-        guard compiled.follows, let view = views.first, let node = scene.nodes.first, let f = SceneCompiler.following(scene), let follows = f.follows, let from = f.eyeValues else { return (frames, arena) }
+    /// precision then holds the small distances to what is near, not where that lies in the scene. `pixelAt`: where the size of a
+    /// pixel stands among them.
+    private static func followed(_ scene: Scene, _ compiled: CompiledScene, _ arena: [Float], _ options: Options, _ views: [EyeView], _ frames: [Frame]) -> ([Frame], [Float], pixelAt: Int?) {
+        guard compiled.follows, let view = views.first, let node = scene.nodes.first, let f = SceneCompiler.following(scene), let follows = f.follows, let from = f.eyeValues else { return (frames, arena, nil) }
         let at = view.viewer, here = SIMD4(at, 0), start = compiled.layout[node.id]!.lowerBound; var arena = arena
         func way(_ k: Int) -> Double { let w = arena[(start + 4 * k)...].prefix(4).map(Double.init); return w[0] * Double(at.x) + w[1] * Double(at.y) + w[2] * Double(at.z) + w[3] }
         let eye = SIMD3(way(0), way(1), way(2)); for k in 0..<3 { arena[start + 4 * k + 3] = 0 }
         arena[start + 13] = 1e6   // the container is not around the viewer
         func finest(_ edges: [Float]) -> Float { zip(edges, edges.dropFirst()).reduce(Float.infinity) { min($0, abs($1.1 - $1.0)) } }
-        let pixel = 2 * options.hitSize * min(finest(view.columns), finest(view.rows)), at27 = start + SceneCompiler.placedWords + from
-        for (k, v) in follows(f.values, eye, pixel).enumerated() { arena[at27 + k] = v }
-        return (frames.map { var f = $0; f.eye -= here; f.viewer -= here; f.marched -= here; f.bounds -= here; f.spot -= here; f.grid -= here; return f }, arena)
+        let pixel = 2 * options.hitSize * min(finest(view.columns), finest(view.rows)), first = start + SceneCompiler.placedWords + from
+        for (k, v) in follows(f.values, eye, pixel).enumerated() { arena[first + k] = v }
+        return (frames.map { var f = $0; f.eye -= here; f.viewer -= here; f.marched -= here; f.bounds -= here; f.spot -= here; f.grid -= here; return f }, arena, first)
     }
 
     /// What the atmospheres read: the way into the first shape's space, the time and the inverse of its size, then the surface's values and theirs.

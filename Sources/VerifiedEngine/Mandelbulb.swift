@@ -14,8 +14,10 @@ public extension Formula {
         for (i, v) in values where slots.indices.contains(i) { slots[i] = v }
         let m = simd_float3x3(turn ?? simd_quatf(angle: 0, axis: SIMD3(0, 1, 0)))
         let shape = [Float(iterations)] + slots + (0..<3).flatMap { [m[$0].x, m[$0].y, m[$0].z] } + [turn == nil ? 0 : 1]
-        var made = Formula(function: "mandelbulb", source: MandelbulbOrbit.source, values: shape + [Float](repeating: 0, count: 3 + 3 * MandelbulbOrbit.length), container: container, orbit: "mandelbulb_orbit")
-        made.eyeValues = shape.count; made.facing = "mandelbulb_facing"; made.follows = MandelbulbOrbit.words
+        // The usual settings are written into a program of their own, which is an eighth to a fifth faster.
+        let usual = slots[0] == 8 && slots[8] <= 0.5 && turn == nil, cosine = slots[5] > 0.5, name = usual ? cosine ? "mandelbulb_cosine" : "mandelbulb_sine" : "mandelbulb"
+        var made = Formula(function: name, source: MandelbulbOrbit.source(name, cosine: usual ? cosine : nil), values: shape + [Float](repeating: 0, count: 3 + 3 * MandelbulbOrbit.length), container: container, orbit: name + "_orbit")
+        made.eyeValues = shape.count; made.facing = name + "_facing"; made.follows = MandelbulbOrbit.words
         return made
     }
 }
@@ -45,7 +47,12 @@ enum MandelbulbOrbit {
     }
 
     // v: passes, 16 parameters, 3 columns of a turn and whether it turns. From 27 on what `words` gives.
-    static let source = """
+    /// With `cosine`, for the power 8 in that form, without a Julia set or a turn.
+    static func source(_ name: String, cosine: Bool?) -> String {
+        let general = "return { v[1], v[6] > 0.5f, v[9] > 0.5f, v[26] > 0,", own = cosine.map { source.replacingOccurrences(of: general, with: "return { 8.0f, \($0), false, false,") } ?? source
+        return own.replacingOccurrences(of: "mandelbulb", with: name)
+    }
+    private static let source = """
     namespace mandelbulb_file {
     struct Settings { float power; bool cosine, julia, turned; float2 polar; float3x3 turn; float3 c; };
     static Settings read(constant float* v) {

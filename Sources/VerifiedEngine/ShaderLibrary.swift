@@ -991,6 +991,64 @@ enum ShaderLibrary {
         }
         out[id.y * f.size.x + id.x] = r;
     }
+    #if SIGNED
+    // Where each ray lands on a shape whose distance has a sign: steps go further than the distance, and back when one ends
+    // inside. 64 threads share 32 by 32 pixels, and one that is done takes the next pixel, so none waits for the longest ray.
+    kernel void landings(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], constant Pass& pass [[buffer(2)]], device const float* in [[buffer(3)]], device Record* out [[buffer(4)]], constant float* edges [[buffer(6)]],
+    #if PASSING
+                         device half2* passed [[buffer(7)]],
+    #endif
+                         threadgroup atomic_uint& next [[threadgroup(0)]], uint2 tile [[threadgroup_position_in_grid]], uint thread_id [[thread_index_in_threadgroup]]) {
+        if (thread_id == 0) atomic_store_explicit(&next, 0u, memory_order_relaxed);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        const float3 eye = f.eye.xyz; float3 rd = 0; float t = 0, outside = 0, inside = 0, pixel = 0; uint at = 0; int left = 0;   // `left`: steps, 0 for no ray
+    #if PASSING
+        float passing = 0, before = 0, last = 0, over = 1, taken = 0, step = 0;
+    #endif
+        for (;;) {
+            if (left == 0) {
+                const uint i = atomic_fetch_add_explicit(&next, 1u, memory_order_relaxed); if (i >= 1024) break;
+                const uint b = i >> 6; const uint2 id = 32 * tile + 8 * uint2(b & 3, b >> 2) + uint2(i & 7, (i >> 3) & 7); if (any(id >= f.size)) continue;
+                const Aim look = aim(id, 1, f, edges); rd = look.rd; pixel = look.pixel; at = id.y * f.size.x + id.x; t = 0; outside = inside = -1; left = int(f.steps);
+    #if PASSING
+                passing = before = last = taken = step = 0; over = 1;
+    #endif
+                if (pass.parent) {
+                    const uint2 q = id / pass.parent; const uint k = WORDS * (q.y * ((f.size.x + pass.parent - 1) / pass.parent) + q.x); t = in[k];
+    #if PASSING && SHARED == 2
+                    taken = in[k + 1];
+    #elif PASSING && SHARED
+                    passing = before = in[k + 1];
+    #endif
+                }
+            }
+            int who; float tear = 1e9f; const float e = marchRest(eye + t * rd, f, a, who, tear);
+            bool landed = false, missed = false;
+            if (e < 0) {
+    #if PASSING
+                if (inside < 0) { const float spare = -e / (over - e); before -= last * spare; taken -= step * spare; }
+    #endif
+                inside = t; landed = outside < 0;
+            } else {
+                outside = t;
+                if (inside < 0) {
+    #if PASSING
+                    const float near = 0.0008f * t, touch = max(near + 0.0005f * f.unit, kPixels * pixel * t), counted = kLonger * max(kNear - e / f.unit, 0.0f) * seen(t, f);
+                    last = counted * clamp(1.5f * e / max(near, 1e-9f) - 1.0f, 0.0f, 1.0f); over = e;
+                    passing += counted * min(e / touch, 1.0f); before += last; step = kLonger * min(e / touch, 1.0f); taken += step * min((f.far - t) / e, 1.0f);
+    #endif
+                    t += max(kLonger * e, 0.1f * pixel * t); missed = t >= f.far || --left == 0;
+                }
+            }
+            if (inside >= 0 && !landed) { landed = inside - outside <= 0.5f * pixel * inside; t = 0.5f * (inside + outside); }
+            if (!landed && !missed) continue;
+            out[at].t = landed ? inside : -1.0f; left = 0;
+    #if PASSING
+            passed[at] = half2(half(0.25f * (landed ? before : passing)), half(min(taken / f.countedSteps, 1.0f)));
+    #endif
+        }
+    }
+    #endif
     kernel void geometry(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], constant Pass& pass [[buffer(2)]],
                          device const float* in [[buffer(3)]], device Record* out [[buffer(4)]],
                          device const float* cleared [[buffer(5)]], constant float* edges [[buffer(6)]],
@@ -1022,17 +1080,17 @@ enum ShaderLibrary {
             // `nearby` it made every marched shape a third to a half slower.
             if (kMarches && !landed) {
                 const float stop = min(hit.t, f.far); int who = -1; PIECE(piece)
+    #if SIGNED
+                // `landings` marched already.
+                who = 0; t = out[id.y * f.size.x + id.x].t; landed = t >= 0; (void)stop;
+    #else
     #if STEPPED
                 t = max(t, f.stepping.x); float before_e = 0, came = 0;
-    #elif SIGNED
-                float moved = 0;
     #endif
                 for (int i = 0; i < int(f.steps) && t < stop; ++i) {
                     float tear = 1e9f, e = marchRest(ALONG(piece, eye, rd, t), f, a, who, tear);
     #if STEPPED
                     const float cone = f.stepping.w * t, near_e = f.stepping.y + f.stepping.z * t, touching = max(near_e, cone);
-    #elif SIGNED
-                    const float touching = 0;
     #else
                     const float touching = f.hitSize * pixel * t * f.step;
     #endif
@@ -1040,28 +1098,23 @@ enum ShaderLibrary {
     #if PASSING
                         const float spare = (touching - e) / (over + touching - e); before -= last * spare; taken -= step * spare;
     #endif
-    #if SIGNED
-                        // Inside: back to where the ray went in, to half a pixel.
-                        for (float from = t - moved; t - from > 0.5f * pixel * t; ) { const float half_way = 0.5f * (from + t); int other; if (marchRest(eye + half_way * rd, f, a, other, tear) < 0) t = half_way; else from = half_way; }
-    #endif
                         landed = true; break;
                     }
     #if PASSING
-                    const float near = 0.0008f * t, longer = SIGNED ? kLonger : 1.0f, touch = max(near + 0.0005f * f.unit, kPixels * pixel * t), counted = longer * max(kNear - e / f.unit, 0.0f) * seen(t, f);
+                    const float near = 0.0008f * t, touch = max(near + 0.0005f * f.unit, kPixels * pixel * t), counted = max(kNear - e / f.unit, 0.0f) * seen(t, f);
                     last = counted * clamp(1.5f * e / max(near, 1e-9f) - 1.0f, 0.0f, 1.0f); over = e - touching;
-                    passing += counted * min(e / touch, 1.0f); before += last; step = longer * min(e / touch, 1.0f); taken += step * min((f.far - t) / e, 1.0f);
+                    passing += counted * min(e / touch, 1.0f); before += last; step = min(e / touch, 1.0f); taken += step * min((f.far - t) / e, 1.0f);
     #endif
     #if STEPPED
                     // On the way to a wide hit the steps shorten, so that none passes through it. Then to the next jump, and just across.
                     const float move = cone < near_e || (came > 0 && e >= before_e) ? e : min(e, 2.0f * e - 1.8f * touching);
                     const float jump = nextJump(ALONG(piece, eye, rd, t), WAY(piece, rd), a); before_e = e;
                     if (move >= jump) { t += jump; t += 2e-6f * max(t, length(eye)); came = 0; } else { t += move; came = move; }
-    #elif SIGNED
-                    moved = max(kLonger * e, 0.1f * pixel * t); t += moved;
     #else
                     t += kTears ? min(e, tear + 0.25f * pixel * t + 1e-5f) : e;   // to the tear, and just across (step_to_cut)
     #endif
                 }
+    #endif
                 if (landed) {
                     hit.t = t; owner = who; const float3 at = eye + t * rd;
     #if FACES && !BEHIND_MIRRORS
@@ -1088,7 +1141,7 @@ enum ShaderLibrary {
             }
         }
         out[id.y * f.size.x + id.x] = r;
-    #if PASSING
+    #if PASSING && !SIGNED
         passed[id.y * f.size.x + id.x] = half2(half(0.25f * (owner < 0 ? passing : before)), half(min(taken / f.countedSteps, 1.0f)));
     #endif
     }
