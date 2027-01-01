@@ -5,7 +5,7 @@ enum ShaderLibrary {
     static let common = """
     #include <metal_stdlib>
     using namespace metal;
-    struct Frame { float4 eye, viewer, right, up, forward, light, lightRight, lightUp, marched, clearing; float reach, far; uint2 size; uint lightCells; float step; uint shadows; float hitSize; uint steps, passes; float corners, unit; float4 spot, grid, bounds, edge, mirrorsAt, mirrorA, mirrorB; float countedSteps, nearnessFade; float4 stepping; };
+    struct Frame { float4 eye, viewer, right, up, forward, light, lightRight, lightUp, marched, clearing; float reach, far; uint2 size; uint lightCells; float step; uint shadows; float hitSize; uint steps, passes; float corners, unit; float4 spot, grid, bounds, edge, mirrorsAt, mirrorA, mirrorB; float countedSteps, nearnessFade, nearnessClear; float4 stepping; };
     // How far `p` is outside a solid of this radius around the middle: a ball at 0, a cube at 1 and what lies between, then a
     // tetrahedron, an octahedron at 4, an icosahedron and a dodecahedron. Flat faces are the furthest of their planes, so no
     // step of it goes too far. (Clear.to_face)
@@ -884,7 +884,7 @@ enum ShaderLibrary {
     #endif
     #if PASSING
     // How much of what is this far off still counts, as if seen through a fog that begins a little way out.
-    static float seen(float t, constant Frame& f) { return min(exp(1.5f - 2.0f * t * f.nearnessFade), 1.0f); }
+    static float seen(float t, constant Frame& f) { return min(exp(f.nearnessClear - 2.0f * t * f.nearnessFade), 1.0f); }
     #endif
     #if PASSING && SHARED != 1
     #define NEARNESS(USUAL, GAP) max(USUAL, kNear * f.unit + (GAP))

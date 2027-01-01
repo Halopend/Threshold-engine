@@ -29,8 +29,10 @@ public struct Frame {
     var countedSteps: Float = 100
     /// What a scene's nearness fades by with distance.
     var nearnessFade: Float = 0
+    /// How far out that begins.
+    var nearnessClear: Float = 1.5
     /// Always 0. Without it these bytes are leftover memory, and two equal frames compare as different.
-    var unused = SIMD2<Float>()
+    var unused: Float = 0
     /// For a formula that says how its rays step: the start, then how near is a hit: at least, more by distance, and as a share of it.
     var stepping = SIMD4<Float>()
 }
@@ -271,7 +273,7 @@ public final class Renderer {
         let sideways = abs(scene.light.y) < 0.9 ? SIMD3<Float>(0, 1, 0) : SIMD3(1, 0, 0), lightRight = simd_normalize(simd_cross(sideways, scene.light))
         shared.lightRight = SIMD4(lightRight, 0); shared.lightUp = SIMD4(simd_cross(scene.light, lightRight), 0)
         shared.marched = SceneCompiler.marchedBounds(scene, strategy: options.strategy, isExact: options.isExact)
-        shared.shadows = options.castsShadows ? 1 : 0; shared.hitSize = options.hitSize; shared.steps = UInt32(options.steps); shared.countedSteps = Float(max(options.countedSteps, 1)); shared.nearnessFade = max(scene.nearnessFade, 0)
+        shared.shadows = options.castsShadows ? 1 : 0; shared.hitSize = options.hitSize; shared.steps = UInt32(options.steps); shared.countedSteps = Float(max(options.countedSteps, 1)); shared.nearnessFade = max(scene.nearnessFade, 0); shared.nearnessClear = max(scene.nearnessClear, 0)
         if let p = scene.palette { shared.passes = p.gathers || surface?.readsOrbit == true ? UInt32(max(p.passes, 1)) : 0; shared.corners = p.corners > 0 ? 1 : 0; shared.unit = p.unit; if p.softShadows { shared.shadows = 0; shared.spot = SIMD4(p.spot, options.castsShadows ? 1 : 2) }
             if let surface { if !surface.readsOpenness { shared.corners = 0 }; if !surface.readsShadows { shared.shadows = 0; shared.spot.w = 0 } } }
         if let (_, s) = SceneCompiler.steps(scene) { shared.stepping = SIMD4(s.start, s.floor, s.slope, s.cone) }

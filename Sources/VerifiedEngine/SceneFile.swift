@@ -63,7 +63,7 @@ public struct SceneFile: Sendable {
             struct Stop: Decodable { var color: [Float], position: Float }
             struct Gradient: Decodable { var stops: [Stop]?, mappingMode: Int?, repeatCount: Float?, offset: Float?, smoothing: Float? }
             struct Colours: Decodable { var gradient: Gradient? }
-            struct Effect: Decodable { var enabled: Bool?, intensity: Float?, strength: Float?, speed: Float?, mirrorLoop: Bool?, colorRed: Float?, colorGreen: Float?, colorBlue: Float? }
+            struct Effect: Decodable { var enabled: Bool?, intensity: Float?, strength: Float?, speed: Float?, mirrorLoop: Bool?, colorRed: Float?, colorGreen: Float?, colorBlue: Float?, rangeStart: Float?, rangeEnd: Float? }
             struct Effects: Decodable { struct File: Decodable { var id: String? }; var effect: File?, atmosphere: File?, parameterValues: [Float]?, atmosphereValues: [Float]?, useSceneColors: Bool? }
             var surfaceEffect: Effects?, simpleAmbientFill: Float?
             struct Lights: Decodable { var spotSize: Float?, spotAzimuth: Float?, spotElevation: Float?, spotWarmth: Float?, sunAzimuth: Float?, sunElevation: Float?, sunStrength: Float? }
@@ -144,7 +144,9 @@ public struct SceneFile: Sendable {
         func numbered(_ v: [Float]?) -> [Int: Float] { Dictionary(uniqueKeysWithValues: (v ?? []).enumerated().map { ($0.offset, $0.element) }) }
         func add(_ id: String, _ effect: Body.Effect, _ amount: Float, _ usual: SIMD3<Float>) {
             guard let file = atmospheres.first(where: { $0.id == id }) else { lost.append(id == Self.fogID ? "Fog" : "Glow"); return }
-            between.append(file.atmosphere([0: amount, 1: effect.colorRed ?? usual.x, 2: effect.colorGreen ?? usual.y, 3: effect.colorBlue ?? usual.z]))
+            var values: [Int: Float] = [0: amount, 1: effect.colorRed ?? usual.x, 2: effect.colorGreen ?? usual.y, 3: effect.colorBlue ?? usual.z]
+            if id == Self.fogID { values[4] = effect.rangeStart; values[5] = effect.rangeEnd }   // one that is not saved keeps the file's own
+            between.append(file.atmosphere(values))
         }
         if scene.palette != nil {
             if let fog = body.fogEffect, fog.enabled ?? true { add(Self.fogID, fog, (fog.intensity ?? 0.32) * min(max(size, 1e-4), 1), SIMD3(0.01, 0.015, 0.02)) }

@@ -610,6 +610,7 @@ A **surface effect** is a `.threshfx` file that says what a surface looks like w
 What lies between the eye and a surface is an **atmosphere**: a `.threshfx` file with one function, which takes the colour so far and gives the next. A surface effect says what a surface looks like where a ray lands. An atmosphere says what happens on the way.
 
 - **Any number, in order.** `Scene.atmospheres` is a list, and the same file may be in it twice. Fog and glow are files like any other, with no setting of their own in the engine.
+- **Fog has a density and a range.** It begins at Start and hides 99% of a surface at End, both in distance times density, so the density moves the two together. At 0.75 and 3 it is the app's fog from before it had a range, `exp(1.5 - 2 * distance * density)`. A glow that fades with the fog takes the same start and rate (`nearnessClear`, `nearnessFade`).
 - **The same contract as in the app:** `float3 Atmosphere_X(AtmosphereInput, FormulaParams)`. It has no `fogColor` or `fogIntensity`: no atmosphere knows of another, and a file that asks for them does not compile.
 - **They run in the look pass, before the grade.** The app puts its glow after part of the grade, so its glow is a little paler.
 - **Which files, and their order, is structure:** the look compiles again, the shape does not. Values never compile.
