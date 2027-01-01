@@ -702,22 +702,25 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
         scene.atmospheres = []; let none = try draw(0); #expect(faded.light - none.light < (whole.light - none.light) / 2)
     }
 
-    /// The same rule in double precision: inside is what has not escaped once a pixel is stretched to size 1.
-    @Test("A Mandelbulb stays exact however near the camera is", arguments: [(0 as Float, 1.0), (0, 2e-2), (0, 3e-4), (0, 3e-5), (1, 1.0), (1, 3e-4), (1, 3e-5)])
-    func mandelbulb(cosine: Float, near: Double) throws {
+    /// The same rule in double precision: inside is what has not escaped once a pixel is stretched to size 1. Its steps count all of
+    /// the widening near the axis. In the last two views, rays that leave it out pass through the surface.
+    @Test("A Mandelbulb stays exact however near the camera is", arguments: [(0 as Float, 1.0, SIMD3(0.55, -0.75, 0.42)), (0, 2e-2, SIMD3(0.55, -0.75, 0.42)), (0, 3e-4, SIMD3(0.55, -0.75, 0.42)), (0, 3e-5, SIMD3(0.55, -0.75, 0.42)), (1, 1.0, SIMD3(0.55, -0.75, 0.42)), (1, 3e-4, SIMD3(0.55, -0.75, 0.42)), (1, 3e-5, SIMD3(0.55, -0.75, 0.42)),
+        (0, 3e-3, SIMD3(0.527, -0.769, 0.362)), (0, 3e-4, SIMD3(0.527, -0.769, 0.362))] as [(Float, Double, SIMD3<Double>)])
+    func mandelbulb(cosine: Float, near: Double, from: SIMD3<Double>) throws {
         func distance(_ c: SIMD3<Double>, _ foot: Double) -> Double {
-            var z = c, stretch = 1.0
+            var z = c, stretch = 1.0, aside = 1.0
             for _ in 0..<24 where simd_length_squared(z) < 4 {
                 if stretch * foot > 1 { return -1 }
                 let r = simd_length(z), across = (z.x * z.x + z.y * z.y).squareRoot(), high = 8 * atan2(z.z, across), round = 8 * atan2(z.y, z.x); stretch = 8 * pow(r, 7) * stretch + 1
+                aside = 8 * pow(r, 7) * max(1, abs(cosine > 0 ? sin(8 * atan2(across, z.z)) : cos(high)) * r / max(across, 1e-12 * r)) * aside + 1
                 let flat = cosine > 0 ? -sin(high) : cos(high), up = cosine > 0 ? cos(high) : sin(high); z = pow(r, 8) * SIMD3(flat * cos(round), flat * sin(round), up) + c
             }
-            let r = simd_length(z); return 0.5 * r * log(r) / stretch
+            let r = simd_length(z); return 0.5 * r * log(r) / aside
         }
         func march(_ o: SIMD3<Double>, _ d: SIMD3<Double>, _ foot: Double) -> Double? {
-            var t = 0.0; for _ in 0..<4000 { let e = distance(o + t * d, foot * t); if e < 0 { return t }; t += max(0.7 * e, 0.05 * foot * t + 1e-15); if t > 6 { return nil } }; return t
+            var t = 0.0; for _ in 0..<40000 { let e = distance(o + t * d, foot * t); if e < 0 { return t }; t += max(0.7 * e, 0.05 * foot * t + 1e-15); if t > 6 { return nil } }; return t
         }
-        let side = 64, out = simd_normalize(SIMD3(0.55, -0.75, 0.42)), ground = 3 - (march(3 * out, -out, 1e-9) ?? 2), eye = SIMD3<Float>((ground + near) * out)
+        let side = 64, out = simd_normalize(from), ground = 3 - (march(3 * out, -out, 1e-9) ?? 2), eye = SIMD3<Float>((ground + near) * out)
         let camera = Camera(eye: eye, target: eye - SIMD3<Float>(simd_normalize(out + SIMD3(0.2, 0.1, -0.3)))), view = EyeView(camera, width: side, height: side), renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!)
         try renderer.render(Scene(nodes: [Node(.formula(.mandelbulb([5: cosine])))]), views: [view], options: Renderer.Options(castsShadows: false))
         let records = renderer.records.contents().assumingMemoryBound(to: Record.self), foot = Double(view.columns[1] - view.columns[0]); var hits = 0, off = 0

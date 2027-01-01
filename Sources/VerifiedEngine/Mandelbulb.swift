@@ -89,14 +89,19 @@ enum MandelbulbOrbit {
     }
     // The path of a point, pass by pass. `p` is measured from the camera's place in the shape, which is the first point of its orbit, or 0.
     struct Path {
-        Settings s; constant float* v; float3 z, c, off, own; float r2, stretch, foot, far2; int i, known, passes;
+        Settings s; constant float* v; float3 z, c, off, own; float r2, stretch, aside, foot, far2; int i, known, passes;
         Path(float3 p, constant float* v) : s(read(v)), v(v) {
-            z = float3(v[30], v[31], v[32]) + p; c = s.julia ? s.c : z; off = p; own = s.julia ? float3(0) : p; r2 = dot(z, z); stretch = 1.0f;
+            z = float3(v[30], v[31], v[32]) + p; c = s.julia ? s.c : z; off = p; own = s.julia ? float3(0) : p; r2 = dot(z, z); stretch = aside = 1.0f;
             foot = v[27] * length(p); far2 = s.julia ? max(4.0f, dot(c, c)) : 4.0f; i = 0; known = int(v[28]); passes = v[29] > 0 ? int(v[29]) : int(v[0]);
         }
         float3 at(int k) { return float3(v[30 + 3 * k], v[31 + 3 * k], v[32 + 3 * k]); }
         void next() {
-            stretch = (s.power == 8.0f ? r2 * r2 * r2 * sqrt(r2) : powr(max(r2, 1e-20f), 0.5f * s.power - 0.5f)) * s.power * stretch + 1.0f;
+            // Near the axis a pass widens sideways without limit, and a distance that leaves that out steps over folds.
+            // From 4 times the usual on it counts, and for a share of 1 / 1.6: both were measured, not proven.
+            const float q = dot(z.xy, z.xy) + 1e-24f, across = q * rsqrt(q); float size, wide;
+            if (s.power == 8.0f) { const float2 w = square(square(square(float2(z.z, across)))); size = 8.0f * r2 * r2 * r2 * sqrt(r2); wide = 8.0f * abs(s.cosine ? w.y : w.x) / across; }
+            else { size = s.power * powr(max(r2, 1e-20f), 0.5f * s.power - 0.5f); wide = 0; if (q < 0.0625f * r2) { const float high = s.power * (s.cosine ? atan2(across, z.z) : atan2(z.z, across)); wide = size * abs(s.cosine ? sin(high) : cos(high)) * sqrt(r2) / across; } }
+            stretch = size * stretch + 1.0f; aside = min((q < 0.0625f * r2 && wide > 4.0f * size ? wide : size) * aside + 1.0f, 1e30f);
             if (i < known) { off = finish(change(at(i), off, s), own, s); z = at(i + 1) + off; } else z = pass(z, c, s);
             r2 = dot(z, z); ++i;
         }
@@ -106,7 +111,7 @@ enum MandelbulbOrbit {
     static float mandelbulb(float3 p, constant float* v) {
         mandelbulb_file::Path m(p, v);
         while (m.i < m.passes && m.r2 < m.far2) { if (!m.isFine()) return -4.0f * m.foot; m.next(); }
-        const float r = sqrt(max(m.r2, 1e-20f)), e = max(v[3], 0.01f) * 0.5f * r * log(r) / m.stretch;
+        const float r = sqrt(max(m.r2, 1e-20f)), e = max(v[3], 0.01f) * 0.5f * r * log(r) / max(m.stretch, m.aside / 1.6f);
         return r > 4.0f ? min(e, r - 2.0f) : e;
     }
     // The slope of the last radius that still changes smoothly across a pixel, from the path's own derivative.
