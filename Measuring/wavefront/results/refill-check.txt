@@ -1,6 +1,0 @@
-Dancing Math | opening | refill against off | eye 0: over 2 levels 0.028%, over 24 0.000%, PSNR 69.6; eye 1: over 2 levels 0.018%, over 24 0.000%, PSNR 71.1;
-Start | opening | refill against off | eye 0: over 2 levels 0.000%, over 24 0.000%, PSNR 84.3; eye 1: over 2 levels 0.000%, over 24 0.000%, PSNR 84.3;
-Tuned | opening | refill against off | eye 0: over 2 levels 0.004%, over 24 0.000%, PSNR 61.5; eye 1: over 2 levels 0.005%, over 24 0.000%, PSNR 60.0;
-Dancing Math | opening | adaptive+refill against adaptive | eye 0: over 2 levels 0.016%, over 24 0.000%, PSNR 70.0; eye 1: over 2 levels 0.009%, over 24 0.000%, PSNR 65.9;
-Start | opening | adaptive+refill against adaptive | eye 0: over 2 levels 0.001%, over 24 0.000%, PSNR 74.4; eye 1: over 2 levels 0.001%, over 24 0.000%, PSNR 71.1;
-Tuned | opening | adaptive+refill against adaptive | eye 0: over 2 levels 0.004%, over 24 0.000%, PSNR 61.5; eye 1: over 2 levels 0.005%, over 24 0.000%, PSNR 60.1;
