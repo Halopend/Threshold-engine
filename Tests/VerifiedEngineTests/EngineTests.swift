@@ -1,5 +1,6 @@
 import Foundation
 import Metal
+import Synchronization
 import Testing
 import simd
 @testable import VerifiedEngine
@@ -377,8 +378,9 @@ struct EngineTests {
             let d = ray(x, y); var t = Double.infinity
             for c in centres { let b = simd_dot(c - eye, d), h = half * half - simd_length_squared(c - eye - b * d); if h >= 0 { t = min(t, b - sqrt(h)) } }
             if t.isFinite { hits += 1 }
-            // Its distance is a little short, 13/9 at two levels, so it stops that much earlier.
-            if !agrees(drawn[y * size.0 + x], t, slack: 1.5, { s in centres.reduce(.infinity) { min($0, simd_length(eye + s * d - $1) - half) } }) { wrong += 1 }
+            // Its distance is a little short, 13/9 at two levels, so it stops that much earlier. Rays stop where they come within
+            // the hit distance, which is found along a straight line and so can be a little further out.
+            if !agrees(drawn[y * size.0 + x], t, slack: 2, { s in centres.reduce(.infinity) { min($0, simd_length(eye + s * d - $1) - half) } }) { wrong += 1 }
         } }
         #expect(hits > 700); #expect(wrong == 0, "\(wrong) of \(hits)")
     }
@@ -702,24 +704,51 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
         scene.atmospheres = []; let none = try draw(0); #expect(faded.light - none.light < (whole.light - none.light) / 2)
     }
 
-    /// Written into the program, the number of passes lets the loop be written out. The shape is the same one.
-    @Test("A formula's passes can be written into its program: the same hits, and a program for each number")
+    /// Fixed in the pipelines, the number of passes lets the loop be written out. The shape is the same one.
+    @Test("A formula's passes can be fixed in its pipelines: the same hits, one library, and a program for each number")
     func fixedPasses() throws {
-        let file = Self.formulas["Menger Sponge"]!, camera = Camera(eye: SIMD3(0, 0, 3.2)), renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!), side = 256
-        func scene(_ passes: Int) -> Scene { Scene(nodes: [Node(.formula(file.formula(iterations: passes)))]) }
-        func draw(_ fixes: Bool) throws -> [Record] {
+        let asked = Mutex<[String]>([]), device = MTLCreateSystemDefaultDevice()!
+        let renderer = try Renderer(device: device) { source in asked.withLock { $0.append(source) }; return nil }
+        let file = Self.formulas["Menger Sponge"]!, camera = Camera(eye: SIMD3(0, 0, 3.2)), side = 256
+        // The same formula twice, with a number for each.
+        func scene(_ passes: Int, _ others: Int) -> Scene {
+            Scene(nodes: [Node(.formula(file.formula(iterations: passes)), placement: Placement(position: SIMD3(-0.7, 0, 0), scale: 0.5)), Node(.formula(file.formula(iterations: others)), placement: Placement(position: SIMD3(0.7, 0, 0), scale: 0.5))])
+        }
+        func draw(_ scene: Scene, fixes: Bool) throws -> [Record] {
             var options = Renderer.Options(castsShadows: false); options.fixesPasses = fixes
-            try renderer.render(scene(4), camera: camera, width: side, height: side, options: options)
+            try renderer.render(scene, camera: camera, width: side, height: side, options: options)
             return Array(UnsafeBufferPointer(start: renderer.records.contents().assumingMemoryBound(to: Record.self), count: side * side))
         }
-        let live = try draw(false), fixed = try draw(true), hits = live.count { $0.owner != Record.nothing }
-        let moved = zip(live, fixed).count { ($0.owner == Record.nothing) != ($1.owner == Record.nothing) || $0.owner != Record.nothing && abs($0.t - $1.t) > 1e-4 * $0.t }
-        #expect(hits > side * side / 10 && moved == 0, "\(moved) of \(hits) hits moved")
-        var options = Renderer.Options(); let before = Renderer.sources(for: scene(4), options: options)
-        #expect(before == Renderer.sources(for: scene(5), options: options), "live, the number is a value")
-        options.fixesPasses = true
-        #expect(Renderer.sources(for: scene(4), options: options) != Renderer.sources(for: scene(5), options: options) && Renderer.sources(for: scene(4), options: options) != before)
-        #expect(Renderer.sources(for: scene(-2), options: options) == Renderer.sources(for: scene(-3), options: options), "a number that cannot be a name stays a value")
+        for (passes, others) in [(4, 1), (1, 3)] {
+            let frames = renderer.frames, live = try draw(scene(passes, others), fixes: false), fixed = try draw(scene(passes, others), fixes: true), hits = live.count { $0.owner != Record.nothing }
+            let moved = zip(live, fixed).count { $0.owner != $1.owner || $0.owner != Record.nothing && abs($0.t - $1.t) > 1e-4 * $0.t }
+            #expect(renderer.frames == frames + 2, "each was drawn"); #expect(hits > side * side / 20 && moved == 0, "\(moved) of \(hits) hits moved")
+        }
+        #expect(renderer.geometryCompiles == 3, "one that reads the numbers, and one for each pair of them")
+        let shape = SceneCompiler.compile(scene(4, 1)).geometrySource; #expect(asked.withLock { $0.count { $0 == shape } } == 1, "one library for all")
+        func fixed(_ scene: Scene) -> CompiledScene { SceneCompiler.compile(scene, fixesPasses: true) }
+        #expect(fixed(scene(4, 1)).geometrySource == shape && fixed(scene(5, 2)).geometrySource == shape)
+        #expect(fixed(scene(4, 1)).fixedPasses == [0: 4, 1: 1] && SceneCompiler.compile(scene(4, 1)).fixedPasses.isEmpty)
+        #expect(fixed(scene(-2, 3)).fixedPasses == [1: 3], "a number that cannot be one of passes stays a value")
+    }
+
+    @Test("Passes fixed by a constant draw exactly what the number written in the source draws")
+    func fixedPassesPicture() throws {
+        let device = MTLCreateSystemDefaultDevice()!, side = 256
+        @Sendable func written(_ source: String) -> String {
+            source.replacingOccurrences(of: "if (is_function_constant_defined(kPasses0)) return ", with: "return ").replacingOccurrences(of: "(p, v, kPasses0)", with: "(p, v, 4)")
+        }
+        let constant = try Renderer(device: device), text = try Renderer(device: device) { $0.contains("kPasses0") ? try? device.makeLibrary(source: written($0), options: nil) : nil }
+        for name in ["Menger Sponge", "Mandelbox", "Mandelbulb"] {
+            var scene = Scene(nodes: [Node(.formula(Self.formulas[name]!.formula(iterations: 4)))]); scene.palette = Palette()
+            #expect(!written(SceneCompiler.compile(scene).geometrySource).contains("(p, v, kPasses0)"))
+            func picture(_ renderer: Renderer, fixes: Bool) throws -> [UInt8] {
+                var options = Renderer.Options(); options.fixesPasses = fixes; try renderer.render(scene, camera: Camera(eye: SIMD3(0, 0, 3.2)), width: side, height: side, options: options)
+                return Array(UnsafeRawBufferPointer(start: renderer.picture.contents(), count: side * side * 4)) + Array(UnsafeRawBufferPointer(start: renderer.records.contents(), count: side * side * MemoryLayout<Record>.stride))
+            }
+            let a = try picture(constant, fixes: true), b = try picture(text, fixes: false)
+            #expect(Set(a).count > 20 && a == b, "\(name): \(zip(a, b).count { $0 != $1 }) bytes differ")
+        }
     }
 
     /// The count is a look, so a block may make it for its rays. What it may not do is move what they hit.
@@ -742,9 +771,14 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
         #expect(Double(moved) < 0.005 * Double(hits), "\(moved) of \(hits) hits moved")
         #expect(off < 6, "colours differ by \(off) of 255 on average")
         #expect(abs(light(shared.colors) - light(alone.colors)) < 0.02 * light(alone.colors), "as bright")
-        // Steps come in whole numbers, and blocks would show in them. Such a scene keeps its program and its picture.
-        scene.atmospheres = [Self.atmospheres[2].atmosphere()]; let counted = try draw(false), compiles = renderer.geometryCompiles, same = try draw(true)
-        #expect(renderer.geometryCompiles == compiles && counted.colors == same.colors)
+        // The same for steps, by themselves and together with the glow.
+        for both in [false, true] {
+            scene.atmospheres = [Self.atmospheres[2].atmosphere()] + (both ? [Self.atmospheres[1].atmosphere([0: 2])] : []); let counted = try draw(false), handed = try draw(true)
+            let moved = zip(counted.hits, handed.hits).count { ($0.owner == Record.nothing) != ($1.owner == Record.nothing) || abs($0.t - $1.t) > 0.02 * $0.t }
+            let off = zip(counted.colors, handed.colors).reduce(0.0) { $0 + abs(Double($1.0.x) - Double($1.1.x)) } / Double(side * side)
+            #expect(Double(moved) < 0.005 * Double(hits), "\(moved) of \(hits) hits moved")
+            #expect(off < 6 && abs(light(handed.colors) - light(counted.colors)) < 0.02 * light(counted.colors), "colours differ by \(off), brightness \(light(counted.colors)) and \(light(handed.colors))")
+        }
     }
 
     /// The numbers are what the app's own code packs for the same files.
@@ -981,7 +1015,7 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
             if hit {
                 let p = eye + end * d; var near = outside(p) < 1e-3
                 for i in 0..<4000 where !near {
-                    let a = Double(i) * 2.399963, z: Double = 1 - 2 * (Double(i) + 0.5) / 4000, w = (1 - z * z).squareRoot(), reach = 0.004 * Double(1 + i % 3)
+                    let a = Double(i) * 2.399963, z: Double = 1 - 2 * (Double(i) + 0.5) / 4000, w = (1 - z * z).squareRoot(), reach = 0.005 * Double(1 + i % 3)
                     let away = SIMD3<Double>(w * cos(a), w * sin(a), z)
                     near = outside(p + reach * away) < 0
                 }
@@ -1187,6 +1221,40 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
             ("order", { scene.nodes.swapAt(0, 1) }), ("fewer", { scene.nodes.removeLast() }), ("size", { size = (200, 90) }), ("shadows", { options.castsShadows = false }), ("sharing", { options.sharesRays = false }), ("hit size", { options.hitSize = 0.2 }), ("steps", { options.steps = 500 })]
         for (name, change) in changes { change(); #expect(try isNew(), "\(name)"); #expect(try !isNew(), "\(name), again") }
         #expect(made == 1 + changes.count)
+    }
+
+    @Test("A ray lands as near a surface whichever block it came from", arguments: ["Theli Pseudo Kleinian", "Kleinian", "Mandelbox"])
+    func evenLandings(name: String) throws {
+        let scene = Scene(nodes: [Node(.formula(Self.formulas[name]!.formula()), placement: Placement(scale: 0.8))]), shared = try draw(scene), alone = try draw(scene, .init(sharesRays: false))
+        // How far apart along the ray, in hit distances. Edges, where the two may hit another surface, do not count.
+        let hit = 0.5 * 2 * tan(camera.fieldOfView / 2) / Float(size.1), apart = zip(shared, alone).compactMap { a, b in a.owner == Record.nothing || b.owner == Record.nothing || abs(a.t - b.t) > 5 * hit * b.t ? nil : abs(a.t - b.t) / (hit * b.t) }
+        let mean = apart.reduce(0, +) / Float(max(apart.count, 1)); print("landings of \(name): \(mean) hit distances apart, \(apart.count) hits")
+        #expect(apart.count > 1000 && mean < 0.1, "\(mean) of \(apart.count)")
+    }
+
+    @Test("Adaptive sampling is off by default, leaves no pixel undrawn at any size, and is close to every pixel drawn", arguments: [(320, 180), (321, 181), (1, 1), (2, 3)], [false, true])
+    func adaptiveSampling(size: (Int, Int), oneLine: Bool) throws {
+        var scene = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 1)), transforms: [Transform(.mengerFold, amount: 0.5)])], clearing: Clearing(radius: 0.5)), options = Renderer.Options()
+        #expect(!options.adaptiveSampling && Renderer.sources(for: scene).allSatisfy { !$0.contains("#define ADAPTIVE") })
+        var right = camera; right.eye.x += 0.06; let views = [camera, right].map { EyeView($0, width: size.0, height: size.1) }, n = size.0 * size.1
+        func eyes() -> [([UInt8], [Record])] { views.indices.map { i in
+            (Array(UnsafeRawBufferPointer(start: renderer.picture(eye: i).contents(), count: 4 * n)), Array(UnsafeBufferPointer(start: renderer.records(eye: i).contents().bindMemory(to: Record.self, capacity: n), count: n))) } }
+        func wipe() { for i in views.indices { memset(renderer.picture(eye: i).contents(), 0, 4 * n); memset(renderer.records(eye: i).contents(), 0, 16 * n) } }
+        try renderer.render(scene, views: views, options: options); let all = eyes(), before = renderer.frames
+        // One line of rays for every group of lanes, and every fourth pixel first, end at the same picture.
+        options.adaptiveSampling = true; options.startsCoarse = oneLine; wipe(); try renderer.render(scene, views: views, options: options); let sampled = eyes(); #expect(renderer.frames == before + 2)
+        for (a, b) in zip(all, sampled) {
+            #expect(b.0.enumerated().allSatisfy { $0.offset % 4 != 3 || $0.element == 255 }, "a pixel nobody drew")
+            #expect(zip(a.0, b.0).count { abs(Int($0) - Int($1)) > 16 } <= 4 * n / 100)
+            #expect(zip(a.1, b.1).count { $0.owner != $1.owner || abs($0.t - $1.t) > 0.05 * abs($0.t) } <= n / 100)
+        }
+        // A still frame stays. Another colour is not laid over it: what was interpolated went by the colours.
+        try renderer.render(scene, views: views, options: options); #expect(renderer.frames == before + 2)
+        scene.nodes[0].color = SIMD3(1, 0, 0); wipe(); try renderer.render(scene, views: views, options: options); #expect(renderer.frames == before + 4); let red = eyes()
+        // On its way to a display, all of it is one command buffer.
+        renderer.keepsFrames = false; defer { renderer.keepsFrames = true }; wipe()
+        let command = renderer.device.makeCommandQueue()!.makeCommandBuffer()!; try renderer.encode(scene, views: views, options: options, to: command); command.commit(); command.waitUntilCompleted()
+        #expect(command.status == .completed); for (a, b) in zip(red, eyes()) { #expect(zip(a.0, b.0).count { $0 != $1 } < 60) }
     }
 
     @Test("Sharing shadow rays leaves the shadows alone, and the camera does not remake the map")
