@@ -5,7 +5,7 @@ enum ShaderLibrary {
     static let common = """
     #include <metal_stdlib>
     using namespace metal;
-    struct Frame { float4 eye, viewer, right, up, forward, light, lightRight, lightUp, marched, clearing; float reach, far; uint2 size; uint lightCells; float step; uint shadows; float hitSize; uint steps, passes; float corners, unit; float4 spot, grid, bounds, edge, mirrorsAt, mirrorA, mirrorB; float countedSteps, nearnessFade, nearnessClear; float4 stepping; };
+    struct Frame { float4 eye, viewer, right, up, forward, light, lightRight, lightUp, marched, clearing; float reach, far; uint2 size; uint lightCells; float step; uint shadows; float hitSize; uint steps, passes; float corners, unit; float4 spot, grid, bounds, edge, mirrorsAt, mirrorA, mirrorB; float countedSteps, nearnessFade, nearnessClear, agreesWithin; float4 stepping; };
     // How far `p` is outside a solid of this radius around the middle: a ball at 0, a cube at 1 and what lies between, then a
     // tetrahedron, an octahedron at 4, an icosahedron and a dodecahedron. Flat faces are the furthest of their planes, so no
     // step of it goes too far. (Clear.to_face)
@@ -1445,7 +1445,7 @@ enum ShaderLibrary {
                                 if (PALETTE) { const Paint p = theirPaint[j]; orbit += half(share) * p.orbit; shade += half(share) * p.shade; }
                             }
                             if (found) {
-                                theirPlace = q; agrees = all(high - low < 12); r = { t, agrees ? packNormal(normal) : 1u, s.owner, lit };
+                                theirPlace = q; agrees = all(high - low < int(f.agreesWithin)); r = { t, agrees ? packNormal(normal) : 1u, s.owner, lit };
                                 if (agrees && PALETTE) paint[id.y * f.size.x + id.x] = { orbit, shade, half2(0) };
                             }
                         }
@@ -1548,8 +1548,8 @@ enum ShaderLibrary {
     /// go on the list. A look, not a law: what is thinner than two pixels can lie between four that agree.
     static let interpolation = """
     kernel void emptied(device uint* list [[buffer(0)]]) { list[0] = 0; list[1] = 1; list[2] = 1; list[3] = 0; }
-    kernel void interpolate(constant Frame& f [[buffer(0)]], device Record* records [[buffer(3)]], device uchar4* picture [[buffer(4)]], device uint* list [[buffer(10)]],
-                     device atomic_uint* counts [[buffer(11)]], device Paint* paint [[buffer(7)]], uint2 cell [[thread_position_in_grid]]) {
+    kernel void interpolate(constant Frame& f [[buffer(0)]], constant Arena& a [[buffer(1)]], constant float* edges [[buffer(6)]], device Record* records [[buffer(3)]], device uchar4* picture [[buffer(4)]], device uint* list [[buffer(10)]],
+                     device atomic_uint* counts [[buffer(11)]], device Paint* paint [[buffer(7)]], device const float* clear [[buffer(12)]], constant uint& block [[buffer(13)]], uint2 cell [[thread_position_in_grid]]) {
         const uint w = f.size.x; const uint2 id = 2 * cell; const uint i = id.y * w + id.x, at[3] = { i + 1, i + w, i + w + 1 };
         const bool3 inside = bool3(id.x + 1 < w, id.y + 1 < f.size.y, id.x + 1 < w && id.y + 1 < f.size.y); bool agree = false;
         if (id.x + 2 < w && id.y + 2 < f.size.y) {
@@ -1558,13 +1558,23 @@ enum ShaderLibrary {
                 r[k] = records[from[k]]; c[k] = int4(picture[from[k]]); low = min(low, c[k]); high = max(high, c[k]);
                 if (r[k].owner != kNothing) { ++hits; near = min(near, r[k].t); far = max(far, r[k].t); }
             }
-            agree = all(high - low < 12) && (hits == 0 || (hits == 4 && far <= 1.05f * near));
+            agree = all(high - low < int(f.agreesWithin)) && (hits == 0 || (hits == 4 && far <= 1.05f * near));
+            // Four rays that saw nothing do not say that nothing thin is between them. The ray that the block shares does, when it got all
+            // the way. Where it stopped near something, one for these pixels alone goes on for as long as there is room for it. (Clear.of_neighbour)
+            if (agree && hits == 0 && block > 0) {
+                float t = clear[WORDS * (id.y / block * ((w + block - 1) / block) + id.x / block)];
+                if (t < f.far) {
+                    const Aim look = aim(cell, 2, f, edges); PIECE(piece)
+                    for (int i = 0; i < 100 && t < f.far; ++i) { const float e = marchBlocks(ALONG(piece, f.eye.xyz, look.rd, t), f, a, kClears), gap = look.spread * t; if (e < 1.1f * gap) break; t += e - gap; }
+                }
+                agree = t >= f.far;
+            }
             if (agree) {
                 const int4 mixed[3] = { (c[0] + c[1] + 1) / 2, (c[0] + c[2] + 1) / 2, (c[0] + c[1] + c[2] + c[3] + 2) / 4 };
                 for (int k = 0; k < 3; ++k) {
                     // What is evenly spaced on the screen is so in 1 / depth.
                     Record m = r[0];
-                    if (hits) { const float a = 1.0f / r[0].t; m.t = k < 2 ? 2.0f / (a + 1.0f / r[k + 1].t) : 4.0f / (a + 1.0f / r[1].t + 1.0f / r[2].t + 1.0f / r[3].t); }
+                    if (hits) { const float first = 1.0f / r[0].t; m.t = k < 2 ? 2.0f / (first + 1.0f / r[k + 1].t) : 4.0f / (first + 1.0f / r[1].t + 1.0f / r[2].t + 1.0f / r[3].t); }
                     #if EYES
                     const int parts = k < 2 ? 2 : 4; half4 orbit = 0; half2 shade = 0; float3 n = 0; for (int c = 0; c < parts; ++c) { const int from_c = k == 1 && c == 1 ? 2 : c; if (hits) n += unpackNormal(r[from_c].normal); if (PALETTE) { orbit += paint[from[from_c]].orbit; shade += paint[from[from_c]].shade; } }
                     if (hits) m.normal = packNormal(n); if (PALETTE) paint[at[k]] = { orbit / half(parts), shade / half(parts), half2(0) };
@@ -1592,7 +1602,7 @@ enum ShaderLibrary {
                 r[k] = records[from[k]]; c[k] = int4(picture[from[k]]); low = min(low, c[k]); high = max(high, c[k]);
                 if (r[k].owner != kNothing) { ++hits; near = min(near, r[k].t); far = max(far, r[k].t); }
             }
-            agree = all(high - low < 12) && (hits == 0 || (hits == 4 && far <= 1.05f * near));
+            agree = all(high - low < int(f.agreesWithin)) && (hits == 0 || (hits == 4 && far <= 1.05f * near));
             if (agree) {
                 const int4 mixed[3] = { (c[0] + c[1] + 1) / 2, (c[0] + c[2] + 1) / 2, (c[0] + c[1] + c[2] + c[3] + 2) / 4 };
                 for (int k = 0; k < 3; ++k) {

@@ -1297,6 +1297,18 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
         #expect(command.status == .completed); for (a, b) in zip(red, eyes()) { #expect(zip(a.0, b.0).count { $0 != $1 } < 60) }
     }
 
+    @Test("Adaptive sampling draws a wire thinner than a pixel whole, in front of nothing", arguments: [false, true])
+    func thinWires(oneLine: Bool) throws {
+        let n = 400, pixel = 2 / Float(n), tilt: Float = 0.06, renderer = try Renderer(device: renderer.device); renderer.keepsFrames = false
+        let source = "float DE_W_Dist(float3 p, FormulaParams fp, float3x3 rot, int n) { float2 q = float2(dot(p.xy, float2(\(cos(tilt))f, \(-sin(tilt))f)), p.z); return length(q) - \(0.3 * pixel)f; }"
+        let file = try FormulaFile(data: JSONSerialization.data(withJSONObject: ["threshfx": 2, "effect": ["kind": "fractal", "id": "w", "name": "W", "entry": "DE_W", "source": source]]))
+        let edges = (0...n).map { -1 + pixel * Float($0) }, view = EyeView(eye: SIMD3(0, 0, 1), right: SIMD3(1, 0, 0), up: SIMD3(0, 1, 0), forward: SIMD3(0, 0, -1), columns: edges, rows: edges.map { -$0 }, far: 10)
+        var options = Renderer.Options(castsShadows: false); let scene = Scene(nodes: [Node(.formula(file.formula(container: 3)))])
+        func rows() throws -> [Bool] { try renderer.render(scene, views: [view], options: options); let r = renderer.records.contents().bindMemory(to: Record.self, capacity: n * n); return (20..<n - 20).map { y in (0..<n).contains { r[y * n + $0].owner != Record.nothing } } }
+        let whole = try rows(); options.adaptiveSampling = true; options.sharesQueue = oneLine; options.overlaps = oneLine
+        let sampled = try rows(); #expect(whole.count(where: \.self) > 350 && zip(whole, sampled).count { $0 && !$1 } <= 2, "\(whole.count(where: \.self)) rows, \(sampled.count(where: \.self)) with adaptive sampling")
+    }
+
     @Test("Sharing shadow rays leaves the shadows alone, and the camera does not remake the map")
     func sharedShadows() throws {
         renderer.keepsFrames = false   // so that the second frame makes the finer map
