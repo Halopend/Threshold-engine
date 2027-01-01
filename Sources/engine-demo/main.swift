@@ -97,7 +97,7 @@ if CommandLine.arguments.dropFirst().first == "bulb", let folder = CommandLine.a
             let view = EyeView(eye: eye, right: right, up: simd_cross(right, forward), forward: forward, columns: edges, rows: edges.reversed())
             for (name, formula) in [("file", file.formula([5: cosine ? 1 : 0], container: 100)), ("near", Formula.mandelbulb([5: cosine ? 1 : 0], container: 100))] {
                 var scene = Scene(nodes: [Node(.formula(formula), color: SIMD3(0.9, 0.7, 0.45))]); var palette = Palette()
-                palette.stops = [SIMD4(0.03, 0.10, 0.30, 0), SIMD4(0.1, 0.45, 0.6, 0.35), SIMD4(0.9, 0.75, 0.5, 0.7), SIMD4(0.45, 0.08, 0.12, 1)]; scene.palette = palette; scene.light = simd_normalize(SIMD3(0.5, -0.45, 0.75))
+                palette.stops = [SIMD4(0.03, 0.10, 0.30, 0), SIMD4(0.1, 0.45, 0.6, 0.35), SIMD4(0.9, 0.75, 0.5, 0.7), SIMD4(0.45, 0.08, 0.12, 1)]; palette.sunStrength = 1; palette.spotStrength = 2.5; scene.palette = palette; scene.light = simd_normalize(SIMD3(0.5, -0.45, 0.75))
                 let options = Renderer.Options(castsShadows: false); try renderer.render(scene, views: [view], options: options)
                 let times = try (0..<9).map { _ in let t = try renderer.render(scene, views: [view], options: options); return (t.geometry, t.look) }
                 print(form, Int(zoom), name, String(format: "geometry %.2f ms, look %.2f ms", times.map(\.0).sorted()[4], times.map(\.1).sorted()[4]))
