@@ -674,6 +674,22 @@ var ball = Scene(nodes: [Node(.cubeRepeat(CubeRepeat(levels: 0)))]); ball.sky = 
         #expect(throws: FormulaFile.Problem.self) { try AtmosphereFile(contentsOf: Self.engine.appending(path: "Formulas/Kleinian.threshfx")) }
     }
 
+    @Test("Fog begins at the start of its range and hides everything at the end, and by itself is what it was before it had one")
+    func fogRange() throws {
+        let fog = Self.atmospheres[0], renderer = try Renderer(device: MTLCreateSystemDefaultDevice()!), side = 64
+        var scene = Scene(nodes: [Node(.solid(Solid(.cube)))]); scene.sky = .zero; scene.ambient = 1
+        /// The middle of the picture, where the cube's front is, through white fog.
+        func middle(_ values: [Int: Float]?) throws -> Int {
+            scene.atmospheres = values.map { [fog.atmosphere([1: 1, 2: 1, 3: 1].merging($0) { $1 })] } ?? []
+            try renderer.render(scene, camera: Camera(eye: SIMD3(0, 0, 6)), width: side, height: side, options: Renderer.Options(castsShadows: false))
+            return Int(renderer.picture.contents().assumingMemoryBound(to: SIMD4<UInt8>.self)[side * side / 2 + side / 2].x)
+        }
+        let clear = try middle(nil), usual = try middle([0: 0.32]), compiles = renderer.geometryCompiles
+        #expect(usual > clear); #expect(try middle([0: 0.32, 4: 0.75, 5: 3]) == usual)
+        #expect(try middle([0: 1, 4: 8, 5: 10]) == clear, "nothing before the start"); #expect(try middle([0: 1, 4: 0, 5: 1]) > 250, "only fog past the end")
+        #expect(try middle([0: 1, 4: 1, 5: 1]) > 250, "both ends at one place"); #expect(renderer.geometryCompiles == compiles)
+    }
+
     @Test("A glow can fade with distance: a value, not another program, and nothing that is hit moves")
     func fadingNearness() throws {
         var scene = Scene(nodes: [Node(.formula(.mandelbox()), placement: Placement(scale: 0.3))]); scene.sky = .zero; scene.atmospheres = [Self.atmospheres[1].atmosphere([0: 2])]

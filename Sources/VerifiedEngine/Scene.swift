@@ -326,6 +326,8 @@ public struct Scene: Sendable {
     /// How fast what rays pass close to stops counting with distance, as if through a fog of this density. 0 is not at all.
     /// An atmosphere that reads nearness cannot tell how far off it was.
     public var nearnessFade: Float = 0
+    /// Where that fog begins: what passes nearer than half of this over `nearnessFade` counts in full.
+    public var nearnessClear: Float = 1.5
     var readsPassing: Bool { atmospheres.contains(where: \.readsPassing) }
     var readsSteps: Bool { atmospheres.contains(where: \.readsSteps) }
     /// In seconds. Only colours that pulse read it.
