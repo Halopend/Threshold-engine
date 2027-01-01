@@ -18,6 +18,8 @@ public struct CompiledScene: Sendable {
     public let marchesNearby: Bool
     /// Whether a palette asks for more about each hit than the record holds.
     public let gathers: Bool
+    /// Whether its formula is told where the eye is.
+    public let follows: Bool
     /// Whether an atmosphere asks how close rays passed to surfaces.
     public let countsPassing: Bool
     /// How many numbers a block of rays hands down: its depth, and the count when that is shared.
@@ -139,9 +141,9 @@ public enum SceneCompiler {
         }
         // Every form of the scene once, whichever nodes and levels have it.
         let kinds = Set(scene.nodes.flatMap { n in if case .polytopeRepeat(let r) = n.content { (0...r.levels.count).compactMap { r.form(ofFrame: $0)?.kind } } else { [FormKind]() } }).sorted { $0.rawValue < $1.rawValue }
-        let count = max(next, 1), stepped = steps(scene)
+        let count = max(next, 1), stepped = steps(scene), following = Self.following(scene)
         // Only the first node is there, and its words are the first.
-        let own = stepped.map { f, _ in """
+        let own = (stepped?.0 ?? following).map { f in """
         // How far the next jump of the distance is, and the direction the formula says it faces.
         static float nextJump(float3 p, float3 d, constant Arena& a) { constant float* w = \(numbers); \(f.crossing.map { "const float3 way = placed(float4(d, 0), w); return \($0)(placed(float4(p, 1), w), normalize(way)) * w[12];" } ?? "(void)w; return 1e9f;") }
         \(f.facing.map { """
@@ -158,6 +160,7 @@ public enum SceneCompiler {
         """ } ?? ""
         let source = (adaptiveSampling ? "#define ADAPTIVE 1\n" : refillsLanes ? "#define ADAPTIVE 1\n#define EVERY 1\n" : "") + """
         #define STEPPED \(stepped == nil ? 0 : 1)
+        #define SIGNED \(following == nil ? 0 : 1)
         #define PASSING \(scene.readsPassing ? 1 : 0)
         #define SHARED \(shares)
         #define BEHIND_MIRRORS \(scene.mirrors == nil ? 0 : 1)
@@ -210,7 +213,13 @@ public enum SceneCompiler {
         \(sharesEyes ? ShaderLibrary.borrowing : "")
         \(scene.palette == nil ? "" : ShaderLibrary.orbits(orbits, alongside))
         """ + (adaptiveSampling ? "\n" + ShaderLibrary.interpolation + (startsCoarse && bent.isEmpty && hasMarched ? "\n" + ShaderLibrary.settling : "") : "")
-        return CompiledScene(geometrySource: source, fixedPasses: fixedPasses, layout: layout, wordCount: count, hasMarchedNodes: hasMarched, marchesNearby: scene.clearing != nil && !bent.isEmpty, gathers: scene.palette != nil, countsPassing: scene.readsPassing, blockWords: shares == 3 ? 3 : shares > 0 ? 2 : 1, adaptiveSampling: adaptiveSampling, regroupsRays: regroupsRays, refillsLanes: refillsLanes && bent.isEmpty && hasMarched, sharesEyes: sharesEyes && bent.isEmpty && hasMarched, overlaps: (overlaps || queuesHits || sharesQueue) && bent.isEmpty && hasMarched, queuesHits: queuesHits && bent.isEmpty && hasMarched, sharesQueue: sharesQueue && bent.isEmpty && hasMarched, startsCoarse: startsCoarse && bent.isEmpty && hasMarched)
+        return CompiledScene(geometrySource: source, fixedPasses: fixedPasses, layout: layout, wordCount: count, hasMarchedNodes: hasMarched, marchesNearby: scene.clearing != nil && !bent.isEmpty, gathers: scene.palette != nil, follows: following != nil, countsPassing: scene.readsPassing, blockWords: shares == 3 ? 3 : shares > 0 ? 2 : 1, adaptiveSampling: adaptiveSampling, regroupsRays: regroupsRays, refillsLanes: refillsLanes && bent.isEmpty && hasMarched, sharesEyes: sharesEyes && bent.isEmpty && hasMarched, overlaps: (overlaps || queuesHits || sharesQueue) && bent.isEmpty && hasMarched, queuesHits: queuesHits && bent.isEmpty && hasMarched, sharesQueue: sharesQueue && bent.isEmpty && hasMarched, startsCoarse: startsCoarse && bent.isEmpty && hasMarched)
+    }
+
+    /// The formula that follows the eye, where it can: nothing stands beside it or bends space before it.
+    static func following(_ scene: Scene) -> Formula? {
+        guard scene.nodes.count == 1, scene.mirrors == nil, scene.nodes[0].transforms.isEmpty, case .formula(let f) = scene.nodes[0].content, f.follows != nil else { return nil }
+        return f
     }
 
     /// The formula that says how rays step, where it can: it stands alone, and nothing bends space before it.
@@ -342,7 +351,7 @@ public enum SceneCompiler {
     }
 
     /// The way into a marched node: 3 rows of 4, scale, container, step.
-    private static let placedWords = 15
+    static let placedWords = 15
     private static func placed(_ p: Placement, container: Float, step: Float) -> [Float] {
         let turn = simd_double3x3(simd_quatd(p.rotation).inverse) * (1 / Double(p.scale)), shift = -(turn * SIMD3<Double>(p.position))
         return (0..<3).flatMap { r in [turn[0][r], turn[1][r], turn[2][r], shift[r]].map(Float.init) } + [p.scale, container, step]

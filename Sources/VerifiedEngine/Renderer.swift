@@ -105,7 +105,7 @@ public final class Renderer {
     private let queue: MTLCommandQueue, showPipeline: MTLComputePipelineState
     private let lookLibrary: MTLLibrary, writesDepth: MTLDepthStencilState
     private var shownPipelines: [[UInt]: MTLRenderPipelineState] = [:]
-    fileprivate struct Program { let blocks, lightBlocks, geometry: MTLComputePipelineState, nearby, orbits, bake, emptied, interpolate, noneWait, resumed, trace, finish, chunks, borrow, blanked, settle: MTLComputePipelineState? }
+    fileprivate struct Program { let blocks, lightBlocks, geometry: MTLComputePipelineState, nearby, landings, orbits, bake, emptied, interpolate, noneWait, resumed, trace, finish, chunks, borrow, blanked, settle: MTLComputePipelineState? }
     /// What was built so far. Behind a lock, so that one thread can build while another draws.
     private struct Built: @unchecked Sendable {
         var programs: [CompiledScene.Key: Program] = [:], geometryCompiles = 0, lastCompileSeconds = 0.0
@@ -234,6 +234,11 @@ public final class Renderer {
     /// of straight rays, and mirrors that move with the viewer would have it made again for every frame.
     private static func fitting(_ options: Options, _ scene: Scene) -> Options {
         var options = options
+        // What follows the eye has rays of its own, whose threads take the next pixel already.
+        if SceneCompiler.following(scene) != nil {
+            options.isLocked = false; options.adaptiveSampling = false; options.regroupsRays = false; options.refillsLanes = false; options.sharesEyes = false; options.takesLongSteps = false
+            options.overlaps = false; options.queuesHits = false; options.sharesQueue = false; options.startsCoarse = false
+        }
         // Rays that share a step would all land where one of them does. A coarse grid knows nothing of the cuts they pass through.
         if let (_, steps) = SceneCompiler.steps(scene) { options.sharesRays = false; options.sharesPassing = false; options.bakesShade = false; options.steps = max(steps.count, 1) }
         guard scene.bounds != nil || scene.readsPassing || scene.mirrors != nil else { return options }
@@ -252,7 +257,7 @@ public final class Renderer {
         for (index, passes) in key.fixedPasses { var passes = Int32(passes); constants.setConstantValue(&passes, type: .int, index: index) }
         func pipeline(_ name: String) throws -> MTLComputePipelineState { try device.makeComputePipelineState(function: library.makeFunction(name: name, constantValues: constants)) }
         let made: Program
-        do { made = Program(blocks: try pipeline("blocks"), lightBlocks: try pipeline("lightBlocks"), geometry: try pipeline("geometry"), nearby: compiled.marchesNearby ? try pipeline("nearby") : nil, orbits: compiled.gathers ? try pipeline("orbits") : nil, bake: compiled.gathers ? try pipeline("bake") : nil, emptied: compiled.adaptiveSampling ? try pipeline("emptied") : nil, interpolate: compiled.adaptiveSampling ? try pipeline("interpolate") : nil, noneWait: compiled.regroupsRays ? try pipeline("noneWait") : nil, resumed: compiled.regroupsRays ? try pipeline("resumed") : nil, trace: compiled.refillsLanes ? try pipeline("trace") : nil, finish: compiled.refillsLanes ? try pipeline("finish") : nil, chunks: compiled.refillsLanes ? try pipeline("chunks") : nil, borrow: compiled.sharesEyes ? try pipeline("borrow") : nil, blanked: compiled.refillsLanes ? try pipeline("blanked") : nil, settle: compiled.startsCoarse ? try pipeline("settle") : nil)
+        do { made = Program(blocks: try pipeline("blocks"), lightBlocks: try pipeline("lightBlocks"), geometry: try pipeline("geometry"), nearby: compiled.marchesNearby ? try pipeline("nearby") : nil, landings: compiled.follows ? try pipeline("landings") : nil, orbits: compiled.gathers ? try pipeline("orbits") : nil, bake: compiled.gathers ? try pipeline("bake") : nil, emptied: compiled.adaptiveSampling ? try pipeline("emptied") : nil, interpolate: compiled.adaptiveSampling ? try pipeline("interpolate") : nil, noneWait: compiled.regroupsRays ? try pipeline("noneWait") : nil, resumed: compiled.regroupsRays ? try pipeline("resumed") : nil, trace: compiled.refillsLanes ? try pipeline("trace") : nil, finish: compiled.refillsLanes ? try pipeline("finish") : nil, chunks: compiled.refillsLanes ? try pipeline("chunks") : nil, borrow: compiled.sharesEyes ? try pipeline("borrow") : nil, blanked: compiled.refillsLanes ? try pipeline("blanked") : nil, settle: compiled.startsCoarse ? try pipeline("settle") : nil)
         } catch { built.withLock { $0.programFailures[key] = error }; throw error }
         let seconds = (ContinuousClock.now - start) / .seconds(1)
         built.withLock { $0.geometryCompiles += 1; $0.lastCompileSeconds = seconds; $0.programs[key] = made }
@@ -389,6 +394,8 @@ public final class Renderer {
         // A distance reads the viewer only where room is cleared around them. A camera that turns, or moves through a shape without
         // such room, finds the grid as it left it.
         let gridWanted = drawn.isEmpty || shared.grid.w <= 0 ? nil : GridKey(program: compiled.key, arena: arena, reads: [shared.grid, scene.clearing == nil ? .zero : frames[drawn[0]].viewer * SIMD4(1, 1, 1, 0), shared.clearing, shared.bounds, shared.edge, shared.mirrorsAt, shared.mirrorA, shared.mirrorB])
+        // What follows the eye is told where that is only now: the light's map and the grid are of the whole shape, and stay.
+        let (near, placed, pixelAt) = Self.followed(scene, compiled, arena, options, views, frames)
         // Everything a pixel's hit takes, once `parent` says how far blocks of that size are clear.
         func trace(_ encoder: MTLComputeCommandEncoder, _ i: Int, _ parent: UInt32, _ pixels: Pixels) {
             var eye = eyes[i], shaded = eyes[i], pixels = pixels, pass = SIMD2<UInt32>(1, parent)
@@ -402,7 +409,12 @@ public final class Renderer {
             }
             encoder.setBytes(&pass, length: 8, index: 2); encoder.setBuffer(eye.records, offset: 0, index: 4)
             if let nearby = program.nearby { encoder.setComputePipelineState(nearby); dispatch(encoder, eye, pixels) }
-            encoder.setComputePipelineState(program.geometry); if let passed = eye.passed, compiled.countsPassing { encoder.setBuffer(passed, offset: 0, index: 7) }
+            if let passed = eye.passed, compiled.countsPassing { encoder.setBuffer(passed, offset: 0, index: 7) }
+            if let landings = program.landings {
+                encoder.setComputePipelineState(landings); encoder.setThreadgroupMemoryLength(16, index: 0)
+                encoder.dispatchThreadgroups(MTLSize(width: (eye.width + 31) / 32, height: (eye.height + 31) / 32, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
+            }
+            encoder.setComputePipelineState(program.geometry)
             if let tracer = program.trace, let finish = program.finish, let chunks = program.chunks {
                 var every = SIMD2<UInt32>(pixels == .quarter ? 2 : 1, UInt32(Self.chunk / 16)); let one = MTLSize(width: tracer.threadExecutionWidth, height: 1, depth: 1), span = 16 * Int(every.x), tall = span * Self.chunk / 256
                 if pixels == .listed {
@@ -499,9 +511,10 @@ public final class Renderer {
                 let n = Self.gridCells; encoder.setBytes(&frames[drawn[0]], length: MemoryLayout<Frame>.stride, index: 0); encoder.setTexture(grid, index: 0); encoder.setComputePipelineState(bake)
                 encoder.dispatchThreads(MTLSize(width: n, height: n, depth: n), threadsPerThreadgroup: MTLSize(width: 4, height: 4, depth: 4))
             } else if program.orbits != nil { encoder.setTexture(grid, index: 0) }
+            if compiled.follows { bind(placed, to: encoder) }
             for i in drawn {
-                let eye = eyes[i]; var parent: UInt32 = 0
-                encoder.setBytes(&frames[i], length: MemoryLayout<Frame>.stride, index: 0); encoder.setBuffer(eye.edges, offset: 0, index: 6)
+                let eye = eyes[i]; var parent: UInt32 = 0, frame = near[i]
+                encoder.setBytes(&frame, length: MemoryLayout<Frame>.stride, index: 0); encoder.setBuffer(eye.edges, offset: 0, index: 6)
                 encoder.setBuffer(eye.blocks[0], offset: 0, index: 3)
                 if options.sharesRays && compiled.hasMarchedNodes {
                     encoder.setComputePipelineState(program.blocks)
@@ -509,10 +522,13 @@ public final class Renderer {
                         var pass = SIMD2<UInt32>(block, parent)
                         encoder.setBytes(&pass, length: 8, index: 2)
                         encoder.setBuffer(eye.blocks[max(k - 1, 0)], offset: 0, index: 3); encoder.setBuffer(eye.blocks[k], offset: 0, index: 4)
+                        // A block sees the shape in the detail of its own size, so that it cannot step over thin folds.
+                        if let at = pixelAt { var coarse = placed; coarse[at] *= Float(block); bind(coarse, to: encoder) }
                         dispatch(encoder, (eye.width + Int(block) - 1) / Int(block), (eye.height + Int(block) - 1) / Int(block))
                         parent = block
                     }
                     encoder.setBuffer(eye.blocks.last!, offset: 0, index: 3)
+                    if pixelAt != nil { bind(placed, to: encoder) }
                 }
                 trace(encoder, i, parent, isAdaptive ? .quarter : .all)
             }
@@ -537,6 +553,21 @@ public final class Renderer {
         }
         // The second eye reads what the first one has finished.
         if compiled.sharesEyes { for i in views.indices { finish(drawn.filter { $0 == i }, [i]) } } else { finish(drawn, Array(views.indices)) }
+    }
+
+    /// For a formula that follows the eye: the frames measured from the viewer, and the values with what it asked for. Single
+    /// precision then holds the small distances to what is near, not where that lies in the scene. `pixelAt`: where the size of a
+    /// pixel stands among them.
+    private static func followed(_ scene: Scene, _ compiled: CompiledScene, _ arena: [Float], _ options: Options, _ views: [EyeView], _ frames: [Frame]) -> ([Frame], [Float], pixelAt: Int?) {
+        guard compiled.follows, let view = views.first, let node = scene.nodes.first, let f = SceneCompiler.following(scene), let follows = f.follows, let from = f.eyeValues else { return (frames, arena, nil) }
+        let at = view.viewer, here = SIMD4(at, 0), start = compiled.layout[node.id]!.lowerBound; var arena = arena
+        func way(_ k: Int) -> Double { let w = arena[(start + 4 * k)...].prefix(4).map(Double.init); return w[0] * Double(at.x) + w[1] * Double(at.y) + w[2] * Double(at.z) + w[3] }
+        let eye = SIMD3(way(0), way(1), way(2)); for k in 0..<3 { arena[start + 4 * k + 3] = 0 }
+        arena[start + 13] = 1e6   // the container is not around the viewer
+        func finest(_ edges: [Float]) -> Float { zip(edges, edges.dropFirst()).reduce(Float.infinity) { min($0, abs($1.1 - $1.0)) } }
+        let pixel = 2 * options.hitSize * min(finest(view.columns), finest(view.rows)), first = start + SceneCompiler.placedWords + from
+        for (k, v) in follows(f.values, eye, pixel).enumerated() { arena[first + k] = v }
+        return (frames.map { var f = $0; f.eye -= here; f.viewer -= here; f.marched -= here; f.bounds -= here; f.spot -= here; f.grid -= here; return f }, arena, first)
     }
 
     /// What the atmospheres read: the way into the first shape's space, the time and the inverse of its size, then the surface's values and theirs.

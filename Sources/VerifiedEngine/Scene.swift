@@ -180,6 +180,10 @@ public struct Formula: Sendable {
     public var count: Int?
     /// Where the values that follow the eye begin, if any. They are not the shape's, so nothing eases them.
     public var eyeValues: Int?
+    /// What to write there for a frame, from all values, where the eye is in the shape's space, and the size of a pixel one unit
+    /// away. Points then come to `function` measured from the eye, so they stay exact however near it is, and a distance is
+    /// below 0 inside, so rays may step too far and go back. Only for a shape that stands alone, without transforms or mirrors.
+    public var follows: (@Sendable (_ values: [Float], _ eye: SIMD3<Double>, _ pixel: Float) -> [Float])?
     public init(function: String, source: String, values: [Float], container: Float, guarantee: Guarantee = .estimated, isCut: Bool = false, step: Float = 1, prelude: String = "", orbit: String? = nil, tear: String? = nil) {
         self.orbit = orbit; self.tear = tear
         self.function = function; self.source = source; self.values = values; self.container = container; self.guarantee = guarantee
