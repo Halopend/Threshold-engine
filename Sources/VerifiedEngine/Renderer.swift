@@ -35,6 +35,13 @@ public struct Frame {
     var agreesWithin: Float = 12
     /// For a formula that says how its rays step: the start, then how near is a hit: at least, more by distance, and as a share of it.
     var stepping = SIMD4<Float>()
+
+    /// What a distance reads of a scene besides its nodes: the room kept clear, the solid it is cut to, and the mirrors before it.
+    mutating func place(_ scene: Scene) {
+        if let c = scene.clearing { clearing = SIMD4(c.radius, min(max(c.squareness, 0), 6), max(c.fade, 1e-4), min(max(c.strength, 0), 1)); let far = clearing.x * (clearing.y > 0 ? Float(3).squareRoot() : 1) + 2 * clearing.z; reach = far * far }
+        if let b = scene.bounds { bounds = SIMD4(b.centre, b.radius); edge = SIMD4(b.shape, max(b.fade, 0), b.fadesOut ? 1 : 0, 0) }
+        if let m = scene.mirrors { let (a, b) = m.walls; mirrorsAt = SIMD4(m.centre, Float(max(m.count, 1))); mirrorA = SIMD4(a, min(max(m.strength, 0), 1)); mirrorB = SIMD4(b, 0) }
+    }
 }
 
 /// What the geometry pass leaves for the look pass, one per pixel.
@@ -347,13 +354,9 @@ public final class Renderer {
             if let surface { if !surface.readsOpenness { shared.corners = 0 }; if !surface.readsShadows { shared.shadows = 0; shared.spot.w = 0 } } }
         if let (_, s) = SceneCompiler.steps(scene) { shared.stepping = SIMD4(s.start, s.floor, s.slope, s.cone) }
         if scene.palette == nil, let first = scene.nodes.first { shared.unit = first.placement.scale }
-        if let c = scene.clearing { shared.clearing = SIMD4(c.radius, min(max(c.squareness, 0), 6), max(c.fade, 1e-4), min(max(c.strength, 0), 1)); let reach = shared.clearing.x * (shared.clearing.y > 0 ? Float(3).squareRoot() : 1) + 2 * shared.clearing.z; shared.reach = reach * reach }
+        shared.place(scene)
         if options.bakesShade, let p = scene.palette, let viewer = views.first?.viewer, shared.corners > 0 || shared.spot.w == 1 { shared.grid = Self.grid(around: viewer, in: Self.behind(scene.mirrors, SceneCompiler.marchedBounds(scene, strategy: .marched)), unit: p.unit) }
-        if let b = scene.bounds { shared.bounds = SIMD4(b.centre, b.radius); shared.edge = SIMD4(b.shape, max(b.fade, 0), b.fadesOut ? 1 : 0, 0) }
-        if let m = scene.mirrors {
-            let (a, b) = m.walls; shared.mirrorsAt = SIMD4(m.centre, Float(max(m.count, 1))); shared.mirrorA = SIMD4(a, min(max(m.strength, 0), 1)); shared.mirrorB = SIMD4(b, 0)
-            shared.marched = Self.behind(m, shared.marched)
-        }
+        if let m = scene.mirrors { shared.marched = Self.behind(m, shared.marched) }
         shared.edge.w = scene.showsRoom ? 1 : 0
         for case .formula(let f) in scene.nodes.map(\.content) { shared.step = min(shared.step, f.step) }
         var frames = views.map { view in
