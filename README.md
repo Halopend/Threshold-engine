@@ -34,6 +34,7 @@ On Vision Pro or in its simulator: open `Sources/engine-viewer/Vision/EngineVisi
 | `Atmosphere.swift` | Fog, glow and others from `.threshfx` files, any number in a row |
 | `Easing.swift` | Values that glide to a new setting |
 | `Standing.swift` | How a room stands in a scene, and hands that move it |
+| `Glimpses.swift` | Tiny pictures of many settings at once, to compare them: how near the shape is each way |
 | `Renderer.swift` | Pipelines by source, buffers, one frame |
 | `Formulas/` | The app's built-in fractals as files. Generated: run `Scripts/export_builtin_formulas.py` after changing one |
 | `Formulas/Atmospheres/` | Fog and glow, written by hand, and four of the app's own atmospheres |
